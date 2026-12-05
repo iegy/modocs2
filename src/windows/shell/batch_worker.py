@@ -73,6 +73,9 @@ class Worker:
             elif req.get("kind") == "documents":
                 plan = be.document_plan(entries, req["root"], req.get("rules") or {}, req.get("destination"),
                                         req.get("collision", "suffix"))
+            elif req.get("kind") == "pdfs":
+                plan = be.pdf_plan(entries, req["root"], req.get("rules") or {}, req.get("pdf"), req.get("destination"),
+                                   req.get("collision", "suffix"))
             elif req.get("kind") == "rename":
                 plan = be.rename_plan(entries, req["root"], req.get("rules") or {}, req.get("mode", "copy"),
                                       req.get("destination"), req.get("collision", "suffix"))

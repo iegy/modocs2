@@ -164,6 +164,47 @@ class ImagePlans(Base):
         self.assertFalse(part.exists())
 
 
+class PdfCopies(Base):
+    def make(self, name, **kind):
+        import pikepdf
+        pdf = pikepdf.new()
+        pdf.add_blank_page()
+        pdf.docinfo["/Author"] = "Private Person"
+        if kind.get("attachment"):
+            pdf.attachments["secret.txt"] = pikepdf.AttachedFileSpec(pdf, b"hidden")
+        if kind.get("signed"):
+            field = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Sig, T="Signature1", V=pikepdf.Dictionary()))
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([field]), SigFlags=3)
+        options = {"encryption": pikepdf.Encryption(user="", owner="owner")} if kind.get("encrypted") else {}
+        pdf.save(self.root / name, **options)
+
+    def test_clean_copies_refuse_encrypted_and_signed(self):
+        try:
+            import pikepdf
+        except ImportError:
+            self.skipTest("pikepdf not installed")
+        self.make("a.pdf", attachment=True)
+        self.make("b.pdf", encrypted=True)
+        self.make("c.pdf", signed=True)
+        write(self.root / "d.txt")
+        before = self.snapshot(self.root)
+        entries = be.sort_entries(be.scan(self.root))
+        with self.assertRaises(be.BatchError):
+            be.pdf_plan(entries, self.root, {}, {}, self.out)
+        plan = be.pdf_plan(entries, self.root, {}, {"metadata": True, "attachments": True}, self.out)
+        self.assertEqual((plan["unsupported"], len(plan["items"])), (1, 3))
+        runner = be.Runner(plan, self.journal, on_error="skip")
+        runner.start()
+        self.assertEqual(wait(runner), "done")
+        outcomes = {Path(o["source"]).name: (o["outcome"], o["error"]) for o in runner.status()["outcomes"]}
+        self.assertEqual(outcomes, {"a.pdf": ("done", None), "b.pdf": ("failed", "PasswordProtected"),
+                                    "c.pdf": ("failed", "SignedPdf")})
+        with pikepdf.open(self.out / "a.pdf") as cleaned:
+            self.assertEqual((len(cleaned.docinfo), len(cleaned.attachments)), (0, 0))
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["a.pdf"])
+        self.assertEqual(self.snapshot(self.root), before)
+
+
 class Running(Base):
     def test_copy_keeps_sources_and_is_create_only(self):
         for name in ["one.txt", "two.txt"]:

@@ -58,6 +58,10 @@ class BatchError(ValueError):
     """A request the plan cannot satisfy. The message is a stable code."""
 
 
+class ItemRefused(Exception):
+    """One file cannot be processed; the run goes on by its error policy."""
+
+
 class Entry:
     __slots__ = ("path", "rel", "size", "mtime")
 
@@ -388,6 +392,19 @@ def _convert_plan(kind, entries, root, rules, destination, collision, inputs, ex
         folder = Path(plan["base"], *Path(entry.rel).parent.parts)
         plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension(entry))), "size": entry.size})
     return _resolve(plan, collision)
+
+
+PDF_LIMIT = 200 * 1024 * 1024  # bytes held in memory for one cleaned copy
+
+
+def pdf_plan(entries, root, rules, options=None, destination=None, collision="suffix"):
+    """Cleaned or compressed PDF copies, produced by the runner with pdf_secure."""
+    options = {key: bool((options or {}).get(key)) for key in ("compress", "metadata", "attachments", "javascript")}
+    if not any(options.values()):
+        raise BatchError("NothingToDo")
+    plan = _convert_plan("pdfs", entries, root, rules, destination, collision, {".pdf"}, lambda entry: ".pdf")
+    plan["transform"] = options
+    return plan
 
 
 def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
@@ -754,9 +771,18 @@ class Runner:
                         self.hook("copy", item)
                     Path(item["target"]).parent.mkdir(parents=True, exist_ok=True)
                     journal.write(i=index, part=part)
-                    self._copy_one(item["source"], part)
+                    if self.plan.get("transform"):
+                        self._clean_one(item["source"], part, self.plan["transform"])
+                    else:
+                        self._copy_one(item["source"], part)
                     _publish(part, item["target"])
                     self._record(item, "done")
+                    break
+                except ItemRefused as refused:
+                    self._discard(part)
+                    self._record(item, "failed", str(refused))
+                    if self.on_error == "stop":
+                        raise BatchError("StoppedOnError")
                     break
                 except BatchError:
                     self._discard(part)
@@ -785,6 +811,26 @@ class Runner:
             writer.flush()
             os.fsync(writer.fileno())
         info = os.stat(source)
+        os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    def _clean_one(self, source, part, options):
+        import pdf_secure  # pikepdf loads only for PDF runs
+        info = os.stat(source)
+        if info.st_size > PDF_LIMIT:
+            raise ItemRefused("PdfTooLarge")
+        with open(source, "rb") as reader:
+            data = reader.read()
+        self._step()
+        try:
+            result = pdf_secure.clean_copy(data, **options)
+        except pdf_secure.CopyRefused as refused:
+            raise ItemRefused(str(refused)) from None
+        except Exception:  # noqa: BLE001 - a damaged PDF fails this file only
+            raise ItemRefused("UnreadablePdf") from None
+        with open(part, "xb") as writer:
+            writer.write(result)
+            writer.flush()
+            os.fsync(writer.fileno())
         os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     @staticmethod
