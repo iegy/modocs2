@@ -1372,9 +1372,35 @@ internal static class WorkspaceSmoke
             System.Text.Encoding.ASCII.GetString(clean).IndexOf("Private Person", StringComparison.Ordinal) < 0 &&
             System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(papers, "signed off.pdf"))).Contains("Private Person") &&
             Directory.GetFiles(cleaned).Length == 1, "Author removed from the copy only");
+
+        // Text copies of PDFs: Arabic in reading order; a page without text is reported.
+        string readings = Path.Combine(evidence, "batch-readings"), texts = Path.Combine(evidence, "batch-texts");
+        Directory.CreateDirectory(readings);
+        string bilingual = Path.GetFullPath(Path.Combine(fixtures, "..", "pdf", "bilingual.pdf"));
+        File.Copy(bilingual, Path.Combine(readings, "مرحبا.pdf"));
+        File.WriteAllBytes(Path.Combine(readings, "scan.pdf"), MinimalPdf("Scanner"));
+        ((ComboBox)named("batchOperation")).SelectedIndex = 6;
+        Require(named("batchPageMarks").Visible && !named("batchPdfMetadata").Visible && !named("batchInPlace").Enabled, "Text extraction options");
+        ((CheckBox)named("batchPageMarks")).Checked = true;
+        named("batchSource").Text = readings;
+        named("batchDestination").Text = texts;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview text copies: " + summary.Text);
+        Require(preview.VirtualListSize == 2, "Two PDFs planned: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(texts), "Extraction started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 1, 1) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 1, 1), "Extraction result: " + summary.Text);
+        Require(Directory.GetFiles(texts).Select(Path.GetFileName).SequenceEqual(new[] { "مرحبا.txt" }), "Only the PDF with text became a text file");
+        byte[] extracted = File.ReadAllBytes(Path.Combine(texts, "مرحبا.txt"));
+        Require(extracted.Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF }) &&
+            System.Text.Encoding.UTF8.GetString(extracted, 3, extracted.Length - 3) == "--- 1 ---\r\nMoDocs PDF\r\nمرحبا بالعالم\r\n",
+            "Logical bilingual text with a page mark: " + System.Text.Encoding.UTF8.GetString(extracted));
+        Require(File.ReadAllBytes(Path.Combine(readings, "مرحبا.pdf")).SequenceEqual(File.ReadAllBytes(bilingual)), "PDF original unchanged");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order");
     }
 
     // R13 Mo Automation: the rule-based assistant builds steps from an Arabic

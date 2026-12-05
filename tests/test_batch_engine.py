@@ -6,6 +6,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "windows" / "shell"))
+# pdf_view (text extraction) imports these; the package ships them side by side.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "foundation"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "windows" / "office"))
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "pdf" / "bilingual.pdf"
 
 import batch_engine as be  # noqa: E402
 
@@ -203,6 +207,50 @@ class PdfCopies(Base):
             self.assertEqual((len(cleaned.docinfo), len(cleaned.attachments)), (0, 0))
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["a.pdf"])
         self.assertEqual(self.snapshot(self.root), before)
+
+
+    def test_text_copies_read_arabic_in_order_and_refuse_what_they_cannot_read(self):
+        try:
+            import pikepdf
+            import pypdfium2  # noqa: F401
+        except ImportError:
+            self.skipTest("pikepdf/pypdfium2 not installed")
+        write(self.root / "تقرير.pdf", FIXTURE.read_bytes())
+        with pikepdf.open(FIXTURE) as pdf:
+            pdf.pages.append(pdf.pages[0])
+            pdf.save(self.root / "two pages.pdf")
+            pdf.save(self.root / "locked.pdf", encryption=pikepdf.Encryption(
+                user="", owner="owner", allow=pikepdf.Permissions(extract=False, accessibility=False)))
+        blank = pikepdf.new()
+        blank.add_blank_page()
+        blank.save(self.root / "scan.pdf")
+        write(self.root / "broken.pdf", b"%PDF-1.7 not really")
+        write(self.root / "notes.txt", b"left out")
+        before = self.snapshot(self.root)
+        entries = be.sort_entries(be.scan(self.root))
+        plan = be.text_plan(entries, self.root, {}, {"page_marks": True}, self.out)
+        self.assertEqual((plan["kind"], plan["unsupported"], len(plan["items"])), ("texts", 1, 5))
+        runner = be.Runner(plan, self.journal, on_error="skip")
+        runner.start()
+        self.assertEqual(wait(runner), "done")
+        outcomes = {Path(o["source"]).name: (o["outcome"], o["error"]) for o in runner.status()["outcomes"]}
+        self.assertEqual(outcomes, {"تقرير.pdf": ("done", None), "two pages.pdf": ("done", None),
+                                    "locked.pdf": ("failed", "CopyingNotAllowed"), "scan.pdf": ("failed", "NoTextInPdf"),
+                                    "broken.pdf": ("failed", "UnreadablePdf")})
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["two pages.txt", "تقرير.txt"])
+        one = (self.out / "تقرير.txt").read_bytes()
+        self.assertTrue(one.startswith(b"\xef\xbb\xbf"), "UTF-8 with a byte order mark for Notepad")
+        self.assertEqual(one.decode("utf-8-sig"), "--- 1 ---\r\nMoDocs PDF\r\nمرحبا بالعالم\r\n")
+        two = (self.out / "two pages.txt").read_text(encoding="utf-8-sig")
+        self.assertEqual(two.count("مرحبا بالعالم"), 2)
+        self.assertIn("\n\n--- 2 ---\nMoDocs PDF", two.replace("\r\n", "\n"))
+        self.assertEqual(self.snapshot(self.root), before)
+        plain = be.text_plan(be.sort_entries(be.scan(self.root)), self.root, {}, None, Path(self.tmp.name, "plain"))
+        runner = be.Runner(plain, self.journal, on_error="skip")
+        runner.start()
+        self.assertEqual(wait(runner), "done")
+        self.assertEqual(Path(self.tmp.name, "plain", "تقرير.txt").read_text(encoding="utf-8-sig"),
+                         "MoDocs PDF\nمرحبا بالعالم\n")
 
 
 class Running(Base):

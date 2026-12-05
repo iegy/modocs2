@@ -32,7 +32,7 @@ internal sealed partial class Shell
 {
     static readonly string recipeStore = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoDocs", "Recipes");
-    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean" };
+    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean", "pdf_text" };
     bool stagesCleaned;
     int automationRuns;  // recipe runs in progress (window or unattended)
 
@@ -68,6 +68,7 @@ internal sealed partial class Shell
         Param("pdf_clean", "attachments", "flag", "Remove attached files"),
         Param("pdf_clean", "javascript", "flag", "Remove scripts and automatic actions"),
         Param("pdf_clean", "compress", "flag", "Compress (never larger than the original)"),
+        Param("pdf_text", "page_marks", "flag", "Mark where each page starts"),
     };
 
     static readonly Dictionary<string, object> automationDefaults = new Dictionary<string, object> {
@@ -75,6 +76,7 @@ internal sealed partial class Shell
         { "start", 1 }, { "step", 1 }, { "pad", 0 }, { "digits", "western" }, { "by", "type" }, { "max_width", 0 },
         { "max_height", 0 }, { "format", "keep" }, { "quality", 85 }, { "watermark", "" }, { "position", "end" },
         { "opacity", 40 }, { "metadata", false }, { "attachments", false }, { "javascript", false }, { "compress", false },
+        { "page_marks", false },
     };
 
     string OpLabel(string op) {
@@ -84,6 +86,7 @@ internal sealed partial class Shell
             case "images": return L("Resize or convert images");
             case "office_pdf": return L("Office files to PDF");
             case "pdf_clean": return L("Clean or compress PDFs");
+            case "pdf_text": return L("Extract text from PDFs");
             default: return op;
         }
     }
@@ -94,7 +97,7 @@ internal sealed partial class Shell
             case "NotUnderstood": return L("Part of the request was not understood. Try one of the example phrases.");
             case "ResizeTo": return L("Resize to what size? For example: resize images to 1280.");
             case "WatermarkText": return L("What should the watermark say? Put the text in quotes.");
-            case "ConvertWhat": return L("Convert what? Office files can become PDF; images can become JPEG or PNG.");
+            case "ConvertWhat": return L("Convert what? Office files can become PDF, PDFs can become text, and images can become JPEG or PNG.");
             case "RenameTo": return L("Rename to what? Put the new name in quotes or ask for numbering.");
             case "DuplicatesSeparately": return L("Finding duplicates is in Mo Batch; it never deletes files.");
             case "ImagesUseQuality": return L("Images are compressed by saving them at a lower JPEG quality.");

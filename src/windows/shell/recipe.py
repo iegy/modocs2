@@ -42,6 +42,7 @@ OPERATIONS = {
     "office_pdf": ({"office"}, {"office": "pdf"}, {}),
     "pdf_clean": ({"pdf"}, {}, {"metadata": (bool, False), "attachments": (bool, False), "javascript": (bool, False),
                                "compress": (bool, False)}),
+    "pdf_text": ({"pdf"}, {"pdf": "other"}, {"page_marks": (bool, False)}),
 }
 WHEN = {"type": (("image", "office", "pdf", "other"), None), "larger_than_kb": (int, None, 0, 10 ** 9),
         "name_contains": (str, None), "negate": (bool, False)}
@@ -212,9 +213,11 @@ QUOTED = re.compile(r"[\"'“”«»](.+?)[\"'“”«»]")
 # Each intent: (op, words that must appear (any one of each group)). Words are
 # normalized as above. The list doubles as the documented supported phrases.
 INTENTS = [
-    ("office_pdf", [("pdf", "بي دي اف"), ("word", "excel", "powerpoint", "office", "docx", "xlsx", "pptx", "وورد", "الوورد",
+    ("office_pdf", [("pdf", "بي دي اف"), ("word", "excel", "powerpoint", "office", "document", "documents", "docx", "xlsx", "pptx", "وورد", "الوورد",
                                           "ورد", "اكسل", "الاكسل", "اكسيل", "باوربوينت", "الباوربوينت", "اوفيس",
                                           "مستند", "مستندات", "المستندات")]),
+    ("pdf_text", [("text", "txt", "نص", "النص", "نصوص", "النصوص", "الكلام"),
+                   ("extract", "pull", "get", "export", "to text", "to txt", "استخرج", "استخراج", "طلع", "اسحب", "حول", "تحويل")]),
     ("pdf_clean", [("metadata", "author", "properties", "attachment", "script", "javascript", "بيانات وصفيه",
                     "البيانات الوصفيه", "المولف", "مولف", "خصائص", "مرفقات", "سكربت", "سكريبت")]),
     ("pdf_compress", [("compress", "smaller pdf", "shrink", "اضغط", "ضغط", "صغر حجم", "تصغير حجم")]),
@@ -295,6 +298,12 @@ def assist(text):
         if "pdf_compress" in found and "resize" in found:
             # "صغر حجم" shrinks files; a pixel size means resizing images.
             found.remove("resize" if _size(part) is None or "pdf" in part else "pdf_compress")
+        page_marks = False
+        if "pdf_text" in found:
+            # "convert PDFs to text" is extraction, not Office conversion, and
+            # "with page numbers" marks pages instead of renaming files.
+            page_marks = _has(part, ("page numbers", "page marks", "ارقام الصفحات", "رقم الصفحه", "ارقام الصفح"))
+            found = [f for f in found if f not in ("office_pdf", "pdf_compress") and not (page_marks and f == "number")]
         understood = bool(found)
         if "office_pdf" in found:
             steps.append({"op": "office_pdf", "params": {}})
@@ -303,7 +312,10 @@ def assist(text):
             questions.append("ConvertWhat")
             continue
         for op in found:
-            if op == "pdf_clean":
+            if op == "pdf_text":
+                if not any(step["op"] == "pdf_text" for step in steps):
+                    steps.append({"op": "pdf_text", "params": {"page_marks": True} if page_marks else {}})
+            elif op == "pdf_clean":
                 options = pdf_options()
                 if _has(part, ("attachment", "مرفقات")):
                     options["attachments"] = True
@@ -402,6 +414,9 @@ def step_plan(entries, root, step, destination, collision="suffix", labels=None)
             item.update(target=str(folder / (entry.stem + ext)), action="image", options=dict(params))
         elif chosen and op == "office_pdf":
             item.update(target=str(folder / (entry.stem + ".pdf")), action="office")
+        elif chosen and op == "pdf_text":
+            item.update(target=str(folder / (entry.stem + ".txt")), action="text",
+                        options={"page_marks": params["page_marks"]})
         elif chosen and op == "pdf_clean":
             options = {key: params[key] for key in ("compress", "metadata", "attachments", "javascript")}
             if any(options.values()):

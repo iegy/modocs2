@@ -15,7 +15,9 @@ R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, w
 - Measured on Windows: the `automation-scale` phase (portable copy only, `MODOCS_AUTOMATION_SCALE`) runs 100 Arabic-named Word documents through to PDF, cleaned and compressed, then numbered, and writes time and memory to `automation-scale.json` in the evidence.
 - Recipes are shared as `.modocs-recipe` files (Export/Import); folders, watching and schedules are never exported.
 
-Next in R13: the remaining supported extraction (text from PDF/Office into .txt, images out of PDF) as recipe steps and in Mo Batch. Then R14.
+- Extraction (`feature/r13-extraction`): PDFs to UTF-8 text in logical reading order (`batch_engine.text_plan`, Mo Batch "Extract text from PDFs", recipe step `pdf_text` with optional page marks, assistant phrases such as «استخرج النص من ملفات PDF»). Scanned PDFs (no text layer, no OCR) fail as `NoTextInPdf`; PDFs whose author forbids copying fail as `CopyingNotAllowed`; limits 200 MB, 5,000 pages, 20 M characters.
+
+Next in R13: Office text extraction is not added because no verified adapter path exists yet; R13 then waits for R14–R16 operations. Then R14.
 
 ## R11 and R12 · Mo PDF (merged)
 

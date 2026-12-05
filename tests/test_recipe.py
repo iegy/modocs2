@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "windows" / "shell"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "foundation"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "windows" / "office"))
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "pdf" / "bilingual.pdf"
 
 import batch_engine as be  # noqa: E402
 import recipe as r  # noqa: E402
@@ -69,6 +72,17 @@ class Assistant(unittest.TestCase):
         self.assertEqual(r.assist("find duplicates")["notes"], ["DuplicatesSeparately"])
         self.assertEqual(r.assist("")["questions"], ["EmptyRequest"])
 
+    def test_text_extraction(self):
+        self.assertEqual(self.ops("استخرج النص من ملفات PDF"), [("pdf_text", {})])
+        self.assertEqual(self.ops("حوّل الـ PDF لنص"), [("pdf_text", {})])
+        self.assertEqual(self.ops("امسح البيانات الوصفية ثم طلّع النصوص بأرقام الصفحات"),
+                         [("pdf_clean", {"metadata": True}), ("pdf_text", {"page_marks": True})])
+        self.assertEqual(self.ops("convert documents to pdf then extract text, then number from 01"),
+                         [("office_pdf", {}), ("pdf_text", {}),
+                          ("rename", {"template": "{name} {n}", "start": 1, "pad": 2})])
+        self.assertEqual(r.preflight({"steps": [{"op": "office_pdf"}, {"op": "pdf_text"}, {"op": "pdf_clean"}]},
+                                     {"office"})[2]["idle"], True)
+
     def test_compress_versus_resize(self):
         self.assertEqual(self.ops("صغر حجم ملفات pdf"), [("pdf_clean", {"compress": True})])
         self.assertEqual(self.ops("صغر الصور 800"), [("images", {"max_width": 800, "max_height": 800})])
@@ -110,6 +124,29 @@ class StepPlans(unittest.TestCase):
         self.assertEqual(found["تقرير.docx"], ("تقرير.pdf", "office"))
         found = self.items(self.plan({"op": "pdf_clean", "params": {"metadata": True}}))
         self.assertEqual(found["doc.pdf"], ("doc.pdf", "clean"))
+        found = self.items(self.plan({"op": "pdf_text", "params": {"page_marks": True}}))
+        self.assertEqual((found["doc.pdf"], found["notes.txt"]), (("doc.txt", "text"), ("notes.txt", "copy")))
+
+    def test_text_step_runs_in_the_worker_runner(self):
+        try:
+            import pypdfium2  # noqa: F401
+        except ImportError:
+            self.skipTest("pypdfium2 not installed")
+        (self.root / "doc.pdf").write_bytes(FIXTURE.read_bytes())
+        (self.root / "doc.txt").write_bytes(b"an existing text file")
+        plan = self.plan({"op": "pdf_text"})
+        runner = be.Runner(plan, str(Path(self.tmp.name, "journal")), on_error="skip")
+        runner.start()
+        for _ in range(500):
+            if runner.state not in ("ready", "running", "paused"):
+                break
+            time.sleep(0.01)
+        self.assertEqual(runner.state, "done")
+        made = {p.name: p.read_bytes() for p in self.out.glob("doc*.txt")}
+        self.assertEqual(sorted(made), ["doc (2).txt", "doc.txt"], "the same name gets a number, nothing is overwritten")
+        self.assertEqual(sorted(made.values()), sorted([b"an existing text file",
+                                                        "\ufeffMoDocs PDF\r\nمرحبا بالعالم\r\n".encode()]))
+        self.assertFalse((self.out / "doc.pdf").exists(), "the step turns the PDF into text")
 
     def test_converted_name_taken_by_passing_file_gets_suffix(self):
         (self.root / "b.png").write_bytes(b"y")
