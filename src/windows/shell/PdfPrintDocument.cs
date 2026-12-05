@@ -34,8 +34,23 @@ internal sealed class PdfPrintDocument : PrintDocument {
     IntPtr pdf;
     readonly int pages;
     internal int PageCount { get { return pages; } }
-    int index;
+    int index, last;
     SizeF source;
+    // Zero-based page shown by the caller, used for the Current page choice.
+    internal int CurrentPage = -1;
+
+    // Resolve the Windows print range into zero-based inclusive pages.
+    // Returns false when the requested pages are outside this document.
+    internal static bool TryResolveRange(PrinterSettings settings, int pageCount, int currentPage, out int first, out int final) {
+        first = 0; final = pageCount - 1;
+        if (pageCount < 1) return false;
+        if (settings.PrintRange == PrintRange.SomePages) {
+            first = settings.FromPage - 1; final = settings.ToPage - 1;
+        } else if (settings.PrintRange == PrintRange.CurrentPage) {
+            first = final = currentPage;
+        }
+        return first >= 0 && final >= first && final < pageCount;
+    }
 
     internal PdfPrintDocument(string path, string title) {
         if (!initialized.Value) throw new IOException("PrintMode");
@@ -76,7 +91,10 @@ internal sealed class PdfPrintDocument : PrintDocument {
         }
     }
 
-    protected override void OnBeginPrint(PrintEventArgs e) { index = 0; base.OnBeginPrint(e); }
+    protected override void OnBeginPrint(PrintEventArgs e) {
+        if (!TryResolveRange(PrinterSettings, pages, CurrentPage, out index, out last)) throw new IOException("PrintRange");
+        base.OnBeginPrint(e);
+    }
     protected override void OnQueryPageSettings(QueryPageSettingsEventArgs e) {
         double width, height;
         if (FPDF_GetPageSizeByIndex(pdf,index,out width,out height) == 0 || !(width > 0 && height > 0) || width > 14400 || height > 14400)
@@ -108,7 +126,7 @@ internal sealed class PdfPrintDocument : PrintDocument {
                     throw new IOException("PrintRender");
             } finally { e.Graphics.ReleaseHdc(dc); }
         } finally { FPDF_ClosePage(page); }
-        e.HasMorePages = ++index < pages;
+        e.HasMorePages = ++index <= last;
         base.OnPrintPage(e);
     }
     protected override void Dispose(bool disposing) {

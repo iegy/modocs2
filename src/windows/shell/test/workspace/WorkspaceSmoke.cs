@@ -1298,7 +1298,67 @@ internal static class WorkspaceSmoke
         Require(await shell.ExportDocument(tab,pages),"Publish the two-page Writer preview source");
         await CheckWriterPreview(shell,tab,evidence,true);
         await CloseTemplate(shell,tab,"Close the two-page preview fixture");
+        await CheckPrintRange(evidence,fixtures);
         Console.WriteLine("PASS localized Writer preview and Windows virtual print");
+    }
+
+    // PRINT-01: the dialog must offer Pages, and only the selected pages may
+    // reach the driver, in order. inspect_print.py reads the page markers.
+    static async Task CheckPrintRange(string evidence,string fixtures) {
+        string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-writer","print-range-eight-pages.pdf"));
+        using(var document=new PdfPrintDocument(source,"MoDocs synthetic")) {
+            Require(document.PageCount==8,"Open the eight-page print range fixture");
+            using(var dialog=Shell.CreatePrintDialog(document,4)) {
+                var range=document.PrinterSettings;
+                Require(dialog.AllowSomePages && dialog.AllowCurrentPage && !dialog.AllowSelection,
+                    "The print dialog offers page ranges and the current preview page");
+                Require(range.MinimumPage==1 && range.MaximumPage==8 && range.FromPage==1 && range.ToPage==8 &&
+                    range.PrintRange==PrintRange.AllPages,"The print dialog starts with all eight pages");
+            }
+            using(var dialog=Shell.CreatePrintDialog(document,-1))
+                Require(dialog.AllowSomePages && !dialog.AllowCurrentPage,"Printing from a tab offers ranges without a current page");
+            int first,last;
+            var check=new PrinterSettings {PrintRange=PrintRange.SomePages,FromPage=9,ToPage=10};
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject pages beyond the document");
+            check.FromPage=7;check.ToPage=3;
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject a reversed page range");
+            check.FromPage=0;check.ToPage=2;
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject page zero");
+            check.FromPage=3;check.ToPage=7;
+            Require(PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last) && first==2 && last==6,"Resolve pages 3-7");
+            check.PrintRange=PrintRange.CurrentPage;
+            Require(PdfPrintDocument.TryResolveRange(check,8,4,out first,out last) && first==4 && last==4,"Resolve the current page");
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Current page needs a shown page");
+            check.PrintRange=PrintRange.AllPages;
+            Require(PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last) && first==0 && last==7,"Resolve all pages");
+            if(!document.PrinterSettings.IsValid) throw new InvalidOperationException("The print range gate requires a Windows printer");
+            foreach(var pages in new[] {new[] {3,7},new[] {2,2},new[] {1,8}}) {
+                document.CurrentPage=-1;
+                var settings=document.PrinterSettings;
+                settings.PrintToFile=false;
+                settings.PrintRange=pages[0]==1 && pages[1]==8 ? PrintRange.AllPages : PrintRange.SomePages;
+                settings.FromPage=pages[0];settings.ToPage=pages[1];
+                var controller=new PreviewPrintController();
+                document.PrintController=controller;
+                await Task.Run((Action)document.Print);
+                var output=controller.GetPreviewPageInfo();
+                foreach(var page in output) page.Image.Dispose();
+                Require(output.Length==pages[1]-pages[0]+1,String.Format("Preview pipeline printed {0} pages for {1}-{2}",output.Length,pages[0],pages[1]));
+            }
+            foreach(var pages in new[] {new[] {3,7},new[] {2,2}}) {
+                var settings=document.PrinterSettings;
+                document.PrintController=new StandardPrintController();
+                settings.PrinterName="Microsoft Print to PDF";
+                settings.PrintRange=PrintRange.SomePages;
+                settings.FromPage=pages[0];settings.ToPage=pages[1];
+                settings.PrintToFile=true;
+                settings.PrintFileName=Path.Combine(evidence,pages[0]==pages[1]
+                    ? "print-range-"+pages[0]+".pdf" : "print-range-"+pages[0]+"-"+pages[1]+".pdf");
+                await Task.Run((Action)document.Print);
+                Require(File.Exists(settings.PrintFileName),"Virtual printer produced "+Path.GetFileName(settings.PrintFileName));
+            }
+        }
+        Console.WriteLine("PASS print dialog page ranges and selected virtual pages");
     }
 
     static bool PreviewShowsPaper(IntPtr window,bool landscape=false) {

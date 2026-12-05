@@ -27,16 +27,38 @@ internal sealed partial class Shell
         try {
             using (var document = new PdfPrintDocument(path, "MoDocs")) {
                 if (preview) ShowPrintPreview(document);
-                else return PrintSnapshot(document, null);
+                else return PrintSnapshot(document, null, -1);
             }
             return 0;
         } catch (Exception) { return 1; }
     }
 
-    static int PrintSnapshot(PdfPrintDocument document,IWin32Window owner) {
+    // Offer All, Pages and, from the preview, Current page. The native dialog
+    // accepts one contiguous range; it rejects disjoint input itself.
+    internal static PrintDialog CreatePrintDialog(PdfPrintDocument document,int currentPage) {
+        var settings=document.PrinterSettings;
+        settings.MinimumPage=1;
+        settings.MaximumPage=document.PageCount;
+        settings.FromPage=1;
+        settings.ToPage=document.PageCount;
+        settings.PrintRange=PrintRange.AllPages;
+        document.CurrentPage=currentPage;
+        return new PrintDialog {Document=document,UseEXDialog=true,AllowSomePages=true,AllowSelection=false,
+            AllowCurrentPage=currentPage>=0 && currentPage<document.PageCount};
+    }
+
+    static int PrintSnapshot(PdfPrintDocument document,IWin32Window owner,int currentPage) {
         if(!document.PrinterSettings.IsValid) return 3;
-        using(var dialog=new PrintDialog {Document=document,UseEXDialog=true}) {
-            if(dialog.ShowDialog(owner)!=DialogResult.OK) return 2;
+        bool rtl=WorkspaceSettings.Read("Language","en")=="ar";
+        using(var dialog=CreatePrintDialog(document,currentPage)) {
+            while(true) {
+                if(dialog.ShowDialog(owner)!=DialogResult.OK) return 2;
+                int first,last;
+                if(PdfPrintDocument.TryResolveRange(document.PrinterSettings,document.PageCount,currentPage,out first,out last)) break;
+                MessageBox.Show(owner,String.Format(WorkspaceText.Get("Enter pages between 1 and {0}, for example 3-7.",rtl),document.PageCount),
+                    WorkspaceText.Get("Print…",rtl),MessageBoxButtons.OK,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button1,
+                    rtl ? MessageBoxOptions.RtlReading|MessageBoxOptions.RightAlign : (MessageBoxOptions)0);
+            }
             document.Print();
             return 0;
         }
@@ -120,7 +142,7 @@ internal sealed partial class Shell
             print.Click+=delegate {
                 feedback.Text="";
                 try {
-                    if(PrintSnapshot(document,window)==3) feedback.Text=label("No printer is available. Check Windows printer settings.");
+                    if(PrintSnapshot(document,window,current)==3) feedback.Text=label("No printer is available. Check Windows printer settings.");
                 } catch(Exception) {feedback.Text=label("Could not print this document.");}
             };
             close.Click+=delegate {window.Close();};
