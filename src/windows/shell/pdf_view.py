@@ -11,6 +11,8 @@ import sys
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
+import pdf_pages
+
 from session_files import snapshot
 from worker import contain_process_tree
 
@@ -131,26 +133,177 @@ def render(document, index, zoom, target):
         page.close()
 
 
+def thumbnail(document, index, target):
+    """Render a bounded page thumbnail (at most 160 px on its long edge)."""
+    if not 0 <= index < len(document):
+        raise ValueError("Invalid page")
+    page = document[index]
+    try:
+        width, height = page.get_size()
+        scale = min(1, 160 / max(width, height, 1))
+        image = page.render(scale=scale, force_bitmap_format=raw.FPDFBitmap_BGRA, may_draw_forms=False)
+        try:
+            w, h = image.width, image.height
+            size = w * h * 4
+            with target.open("wb") as stream:
+                stream.write(struct.pack("<2sIHHI", b"BM", 54 + size, 0, 0, 54))
+                stream.write(struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, size, 0, 0, 0, 0))
+                for row in range(h):
+                    stream.write(ctypes.string_at(ctypes.addressof(image.buffer) + row * image.stride, w * 4))
+        finally:
+            image.close()
+        return dict(pages=len(document))
+    finally:
+        page.close()
+
+
+def native_range(document, index, start, end):
+    """Map a logical (display-order) selection to native PDFium character indices."""
+    page = document[index]
+    try:
+        text = page.get_textpage()
+        try:
+            value, native = logical_text(text)
+        finally:
+            text.close()
+    finally:
+        page.close()
+    if not 0 <= start < end <= len(native):
+        raise ValueError("Invalid text range")
+    chosen = native[start:end]
+    return min(chosen), max(chosen) + 1
+
+
+def device_to_page(document, index, px, py, width, height):
+    """Convert a point on the rendered page bitmap to unrotated PDF page space."""
+    if not 0 <= index < len(document) or not (0 < width <= 16384 and 0 < height <= 16384) \
+            or not (0 <= px <= width and 0 <= py <= height):
+        raise ValueError("Invalid note position")
+    page = document[index]
+    try:
+        x, y = ctypes.c_double(), ctypes.c_double()
+        if not raw.FPDF_DeviceToPage(page.raw, 0, 0, int(width), int(height), 0, int(px), int(py),
+                                     ctypes.byref(x), ctypes.byref(y)):
+            raise ValueError("Invalid note position")
+        return x.value, y.value
+    finally:
+        page.close()
+
+
+EDITS = {"rotate", "delete", "move", "insert", "highlight", "note", "remove_annotation"}
+
+
+def publish(document, req, session):
+    from session_files import save_copy, update_owned_copy
+    writer = lambda output: pdf_pages.write(document, output)
+    if req.get("expected_digest"):
+        return update_owned_copy(req["path_out"], ".pdf", req["expected_digest"], writer)
+    return save_copy(req["path_out"], ".pdf", writer, track_digest=True)
+
+
+def edit(document, history, req):
+    cmd = req["cmd"]
+    if cmd == "insert":
+        other = pdf_pages.open_input(req["source"])
+    history.checkpoint(document)
+    try:
+        if cmd == "rotate":
+            pdf_pages.rotate(document, req["pages"], req["delta"])
+        elif cmd == "delete":
+            pdf_pages.delete(document, req["pages"])
+        elif cmd == "move":
+            pdf_pages.move(document, req["pages"], req["to"])
+        elif cmd == "insert":
+            try:
+                pdf_pages.insert(document, other, req["at"])
+            finally:
+                other.close()
+        elif cmd == "highlight":
+            start, end = native_range(document, req["page"], req["start"], req["end"])
+            pdf_pages.highlight(document, req["page"], start, end, req.get("color", "yellow"))
+        elif cmd == "note":
+            x, y = device_to_page(document, req["page"], req["px"], req["py"], req["width"], req["height"])
+            pdf_pages.note(document, req["page"], x, y, req["text"])
+        elif cmd == "remove_annotation":
+            pdf_pages.remove_annotation(document, req["page"], req["slot"])
+    except Exception as exc:
+        # Restore the exact previous state; a failed edit must not leave partial changes.
+        restored = history.step(document, True)
+        history.redo.clear()
+        raise PartialEdit(restored, exc)
+
+
+class PartialEdit(Exception):
+    def __init__(self, document, cause):
+        super().__init__("Edit failed")
+        self.document = document
+        self.cause = cause
+
+
 def main():
     contain_process_tree()
     session = Path(sys.argv[2])
     doc = None
+    history = pdf_pages.History()
     try:
         for line in sys.stdin.buffer:
             try:
                 req = json.loads(line)
                 if doc is None:
                     doc = pdfium.PdfDocument(snapshot(req["path"], session))
-                if req.get("cmd") == "find":
+                    if len(doc) > pdf_pages.MAX_PAGES:
+                        raise ValueError("Input outside page budget")
+                cmd = req.get("cmd")
+                if cmd == "find":
                     result = {"match": find_page(doc, req["page"], req["count"], req["query"])}
-                elif req.get("cmd") == "glyphs":
+                elif cmd == "glyphs":
                     glyph_layout(doc, req["page"], req["width"], req["height"], session / "glyphs.bin")
                     result = {}
+                elif cmd == "thumbnail":
+                    result = thumbnail(doc, req["page"], session / "thumb.bmp")
+                elif cmd == "describe":
+                    result = dict(pages=pdf_pages.describe(doc), undo=len(history.undo), redo=len(history.redo))
+                elif cmd == "annotations":
+                    result = dict(annotations=pdf_pages.annotations(doc, req["page"]))
+                elif cmd in EDITS:
+                    try:
+                        edit(doc, history, req)
+                    except PartialEdit as failed:
+                        doc = failed.document
+                        raise failed.cause
+                    result = dict(pages=len(doc), undo=len(history.undo), redo=len(history.redo))
+                elif cmd in ("undo", "redo"):
+                    doc = history.step(doc, cmd == "undo")
+                    result = dict(pages=len(doc), undo=len(history.undo), redo=len(history.redo))
+                elif cmd == "extract":
+                    from session_files import save_copy
+                    part = pdf_pages.extract(doc, req["pages"])
+                    try:
+                        save_copy(req["path_out"], ".pdf", lambda output: pdf_pages.write(part, output))
+                    finally:
+                        part.close()
+                    result = {}
+                elif cmd == "split":
+                    from session_files import save_copy
+                    groups = pdf_pages.split_ranges(doc, req["ranges"])
+                    targets = req["paths_out"]
+                    if not isinstance(targets, list) or len(targets) != len(groups) or len(set(targets)) != len(targets):
+                        raise ValueError("Invalid split targets")
+                    for pages, target in zip(groups, targets):
+                        part = pdf_pages.extract(doc, pages)
+                        try:
+                            save_copy(target, ".pdf", lambda output: pdf_pages.write(part, output))
+                        finally:
+                            part.close()
+                    result = dict(files=len(groups))
+                elif cmd == "save":
+                    result = dict(digest=publish(doc, req, session))
                 else:
                     result = render(doc, req["page"], req["zoom"], session / "page.bmp")
                 print(json.dumps(dict(ok=True, **result)), flush=True)
             except Exception as exc:
-                print(json.dumps(dict(ok=False, error=type(exc).__name__)), flush=True)
+                print(json.dumps(dict(ok=False, error=type(exc).__name__,
+                                      detail=str(exc)[:200] if isinstance(exc, ValueError) else "")), flush=True)
     finally:
         if doc:
             doc.close()

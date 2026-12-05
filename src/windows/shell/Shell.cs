@@ -270,10 +270,11 @@ internal sealed partial class Shell : Form
             buttons["preview"].Enabled = false;
         }
         if (tab != null && tab.ImageView != null) buttons["save"].Enabled = !tab.Busy;
+        if (tab != null && tab.PdfView != null) buttons["save"].Enabled = !tab.Busy;
         buttons["saveAs"].Enabled = buttons["copy"].Enabled = buttons["save"].Enabled;
         buttons["export"].Enabled = buttons["save"].Enabled && tab.Editor != null && !homeSelected;
         foreach (DocumentTab page in tabs.Pages)
-            page.Text = (page.Dirty ? "* " : "") + page.Title + (page.ReadOnly && page.ImageView == null ? L(" (view)") : "");
+            page.Text = (page.Dirty ? "* " : "") + page.Title + (page.ReadOnly && page.ImageView == null && page.PdfView == null ? L(" (view)") : "");
         Text = tab == null ? "MoDocs" : tab.Title + " — MoDocs";
         RefreshWorkspace();
         foreach (var button in buttons.Values) WorkspaceText.Describe(button);
@@ -332,7 +333,7 @@ internal sealed partial class Shell : Form
             var loading = new Label { Text = L("Loading document…"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
             surface.Controls.Add(loading);
             if (ext == ".pdf") {
-                tab.PdfView = new PdfViewer(path, arabic);
+                tab.PdfView = new PdfViewer(path, arabic, tab, this, RefreshUI);
                 Colorize(tab.PdfView);
                 await tab.PdfView.Render(0, 100);
                 if (tab.CancelOpen) throw new OperationCanceledException();
@@ -470,7 +471,14 @@ internal sealed partial class Shell : Form
             return tab.IsDisposed;
         }
         if (tab == null || tab.Busy) return false;
-        if (tab.PdfView != null) { tab.Busy = true; await tab.PdfView.Stop(); RemoveTab(tab); return true; }
+        if (tab.PdfView != null) {
+            if (tab.PdfView.Dirty) {
+                var choice = WorkspacePrompt("SavePdfBeforeClosing",tab.Title,"Save the edited PDF before closing?",
+                    "Save PDF as…","Discard changes");
+                if (choice != DialogResult.No && (choice != DialogResult.Yes || !await tab.PdfView.SavePdf("saveAs"))) return false;
+            }
+            tab.Busy = true; await tab.PdfView.Stop(); RemoveTab(tab); return true;
+        }
         if (tab.ImageView != null) {
             if (tab.ImageView.Dirty) {
                 var choice = WorkspacePrompt("SaveImageBeforeClosing",tab.Title,"Save the edited image before closing?",
@@ -669,6 +677,7 @@ internal sealed partial class Shell : Form
             case "copy":
                 if (homeSelected) break;
                 if (tab != null && tab.ImageView != null) { await tab.ImageView.SaveImage(action == "copy"); break; }
+                if (tab != null && tab.PdfView != null) { await tab.PdfView.SavePdf(action); break; }
                 if (tab != null && !tab.Busy && !tab.ReadOnly) {
                     bool update = action == "save" && tab.HasSaveTarget;
                     string path = update ? tab.FilePath : ChooseDestination(tab,action=="copy");

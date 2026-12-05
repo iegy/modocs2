@@ -24,6 +24,8 @@ jobs:
         shell: bash
         run: |
           python tools/relay.py validate 2>&1 | tee ci.log
+          # Same pinned PDFium binding the Windows package bundles (R11 PDF tests).
+          python -m pip install --quiet --only-binary=:all: --require-hashes -r tools/requirements-ci.txt 2>&1 | tee -a ci.log
           python -I -m unittest discover -s tests -v 2>&1 | tee -a ci.log
           sudo apt-get update -qq 2>&1 | tee -a ci.log
           sudo apt-get install -y -qq librsvg2-bin imagemagick 2>&1 | tee -a ci.log

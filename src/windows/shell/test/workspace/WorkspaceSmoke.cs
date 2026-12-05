@@ -1062,6 +1062,76 @@ internal static class WorkspaceSmoke
         Require(await shell.CloseDocument(shell.Current), "Close bilingual PDF");
     }
 
+    // R11: organize, annotate, undo/redo and publish a PDF copy without touching the original.
+    static async Task CheckPdfEdits(Shell shell, string evidence, string fixtures) {
+        string source = Path.Combine(evidence, "pdf-edit-source.pdf");
+        File.Copy(Path.GetFullPath(Path.Combine(fixtures, "..", "windows-writer", "print-range-eight-pages.pdf")), source, true);
+        byte[] original = File.ReadAllBytes(source);
+        Require(await shell.OpenDocument(source), "Open PDF for editing " + shell.LastError);
+        var tab = shell.Current;
+        var viewer = tab.PdfView;
+        Require(viewer.PageCount == 8 && !viewer.Dirty && !tab.Dirty, "Clean eight-page PDF");
+        var bar = Children(viewer).OfType<ToolStrip>().Single();
+        foreach (string label in new[] { "Organize pages…", "Highlight", "Add note", "Undo", "Redo", "Save PDF as…" })
+            Require(bar.Items.Cast<ToolStripItem>().Any(item => item.Text == label || item.Text == WorkspaceText.Get(label, true)), "PDF command " + label);
+        Require(PdfViewer.ParseRanges("1-3، ٤-٨", 8).Count == 2 && PdfViewer.ParseRanges("0-2", 8) == null &&
+            PdfViewer.ParseRanges("3-9", 8) == null && PdfViewer.ParseRanges("5-2", 8) == null && PdfViewer.ParseRanges("x", 8) == null, "Page range parsing");
+
+        Require(await viewer.Edit(new { cmd = "rotate", pages = new[] { 1 }, delta = 90 }, 1), "Rotate page 2");
+        Require(await viewer.Edit(new { cmd = "move", pages = new[] { 7 }, to = 0 }, 0), "Move page 8 first");
+        Require(await viewer.Edit(new { cmd = "delete", pages = new[] { 4 } }, 0), "Delete original page 4");
+        Require(viewer.PageCount == 7 && viewer.Dirty && tab.Dirty && tab.Text.StartsWith("* ", StringComparison.Ordinal), "Edited PDF is dirty");
+        Require(!await viewer.Edit(new { cmd = "delete", pages = Enumerable.Range(0, 7).ToArray() }, 0) && viewer.PageCount == 7,
+            "Deleting every page is refused and rolled back");
+        var layout = await viewer.DescribePages();
+        Require(Convert.ToInt32(layout[2]["rotation"]) == 90 && layout.Count(p => Convert.ToInt32(p["rotation"]) != 0) == 1, "Rotation recorded on the moved order");
+
+        await viewer.Render(0, 100);
+        Require(viewer.PageText.Contains("Page 8"), "Moved page is first: " + viewer.PageText);
+        viewer.Select(0, 6);
+        Require(viewer.SelectedText == "MoDocs" && await viewer.HighlightSelection("green"), "Highlight selected text");
+        Require(await viewer.AddNoteAt(120, 300, "ملاحظة MoDocs"), "Add a sticky note");
+        var marks = await viewer.Annotations(0);
+        Require(marks.Count == 2 && marks.Any(m => m.StartsWith("highlight", StringComparison.Ordinal)) &&
+            marks.Any(m => m == "note:ملاحظة MoDocs"), "Annotations on page 1: " + String.Join("|", marks));
+
+        await viewer.Step(true);
+        Require((await viewer.Annotations(0)).Count == 1, "Undo removes the note");
+        await viewer.Step(false);
+        Require((await viewer.Annotations(0)).Count == 2, "Redo restores the note");
+
+        string copy = Path.Combine(evidence, "pdf-edited.pdf");
+        if (File.Exists(copy)) File.Delete(copy);
+        Require(await viewer.SavePdf("saveAs", copy) && File.Exists(copy) && !viewer.Dirty && !tab.Dirty, "Save edited PDF copy");
+        Require(File.ReadAllBytes(source).SequenceEqual(original), "Opened original PDF unchanged");
+        Require(await viewer.Edit(new { cmd = "rotate", pages = new[] { 0 }, delta = -90 }, 0) && viewer.Dirty, "Edit after save");
+        Require(await viewer.SavePdf("save") && !viewer.Dirty, "Save updates the published copy");
+        Require(Directory.GetFiles(evidence, "pdf-edited.previous-*.pdf").Length == 1, "Previous published version retained");
+        string extracted = Path.Combine(evidence, "pdf-extract.pdf");
+        if (File.Exists(extracted)) File.Delete(extracted);
+        Require(await viewer.Export(new { cmd = "extract", pages = new[] { 0, 1 }, path_out = extracted }) && File.Exists(extracted), "Extract two pages");
+
+        Require(await viewer.Edit(new { cmd = "delete", pages = new[] { 6 } }, 0) && viewer.Dirty, "Unsaved edit before close");
+        var closing = shell.CloseDocument(tab);
+        await Wait(() => Application.OpenForms["SavePdfBeforeClosing"] != null, "PDF close asks about unsaved edits");
+        ((Button)Application.OpenForms["SavePdfBeforeClosing"].Controls.Find("cancel", true).Single()).PerformClick();
+        Require(!await closing && shell.Current == tab && viewer.Dirty, "Cancel keeps the edited PDF open");
+        closing = shell.CloseDocument(tab);
+        await Wait(() => Application.OpenForms["SavePdfBeforeClosing"] != null, "PDF close asks again");
+        ((Button)Application.OpenForms["SavePdfBeforeClosing"].Controls.Find("discard", true).Single()).PerformClick();
+        Require(await closing, "Discard closes the PDF");
+
+        Require(await shell.OpenDocument(copy), "Reopen saved PDF " + shell.LastError);
+        var reopened = shell.Current.PdfView;
+        Require(reopened.PageCount == 7 && (await reopened.Annotations(0)).Count == 2 && reopened.PageText.Contains("Page 8"),
+            "Saved PDF keeps order, deletion and annotations");
+        layout = await reopened.DescribePages();
+        Require(Convert.ToInt32(layout[0]["rotation"]) == 270 && Convert.ToInt32(layout[2]["rotation"]) == 90, "Saved rotations");
+        Capture(shell, evidence, "pdf-edited");
+        Require(await shell.CloseDocument(shell.Current), "Close reopened PDF");
+        Console.WriteLine("PASS PDF organize, highlight, note, undo/redo, save copy and protected update");
+    }
+
     static async Task CheckNew(Shell shell, string evidence) {
         foreach (var format in new[] { new[] {"blank",".docx"}, new[] {"sheet",".xlsx"}, new[] {"presentation",".pptx"},
             new[] {"odp",".odp"}, new[] {"ppt",".ppt"}, new[] {"text",".txt"} }) {
@@ -2664,6 +2734,7 @@ internal static class WorkspaceSmoke
         await CheckNew(shell,evidence);
         await CheckImage(shell,evidence);
         await CheckBilingual(shell,evidence,fixtures);
+        await CheckPdfEdits(shell,evidence,fixtures);
         await MixedCycles(shell,evidence,fixtures,Path.Combine(evidence,"slide-structure.odp"),
             Path.Combine(evidence,"legacy-edited.ppt"));
         string writer = Path.Combine(fixtures,"writer.docx");
