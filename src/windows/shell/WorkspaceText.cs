@@ -187,6 +187,7 @@ internal static class WorkspaceText
         { "Text exported.", "تم تصدير النص." },
         { "Text to remove from every page", "النص المراد حذفه من كل الصفحات" },
         { "The certificate could not sign. Check that its private key is available.", "تعذّر التوقيع بالشهادة. تأكد من توفر مفتاحها الخاص." },
+        { "The digitally signed copy will not be password protected. Continue?", "النسخة الموقّعة رقميًا لن تكون محمية بكلمة مرور. هل تريد المتابعة؟" },
         { "The passwords do not match.", "كلمتا المرور غير متطابقتين." },
         { "These choices apply whenever you save this PDF. Leave the password empty for an unprotected copy.", "تُطبَّق هذه الاختيارات كلما حفظت ملف PDF هذا. اترك كلمة المرور فارغة لنسخة غير محمية." },
         { "This PDF has no digital signatures. A handwritten signature image cannot be verified.", "لا يحتوي ملف PDF هذا على توقيعات رقمية. صورة التوقيع بخط اليد لا يمكن التحقق منها." },

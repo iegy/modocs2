@@ -748,6 +748,9 @@ internal sealed partial class PdfViewer
             Text_("Choose the certificate to sign with. The signed copy proves who signed it and shows any later change."),
             X509SelectionFlag.SingleSelection, Handle);
         if (picked.Count != 1) return;
+        if (saveOptions.ContainsKey("password") && MessageBox.Show(
+                Text_("The digitally signed copy will not be password protected. Continue?"), "MoDocs",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
         string target = ChoosePdf(BaseName + Text_(" - signed") + ".pdf");
         if (target == null) return;
         await SignDigitally(picked[0], target, "");

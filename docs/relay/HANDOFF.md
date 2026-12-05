@@ -1,5 +1,15 @@
 # Current handoff — Windows First (2026-12-05)
 
+## R11 and R12 · Mo PDF (stacked draft PRs)
+
+R10 is complete on `feature/r10-*` (PR #1, run 47555715379 all green). R11 (`feature/r11-pdf-foundation`, PR #2) and R12 (`feature/r12-advanced-pdf`, PR #3) are stacked on it and wait for the owner to merge in order. Merging through the API is not used.
+
+R11 adds page organization, extract and split, highlight and notes, bounded undo/redo and protected save with the previous version retained. The first Windows run (47556665953) produced correct saved, retained and extracted files in both distributions, but the smoke stalled: the unsaved-PDF prompt opens before `CloseDocument`'s first await. `4b0aab5` starts the close from the message loop. The mixed phase also hit an intermittent Calc selection mismatch after Enter in `CheckPivotCaption`, unrelated to PDF.
+
+R12 adds the password prompt and view-only restricted PDFs, AES-256 protection and cleaning, watermark and Arabic page numbers, true redaction that keeps the rest of a touched line searchable, Mo Privacy Shield, forms, handwritten and digital signatures with offline verification, Mo Smart Compare and text export. Fonts MoDocs embeds are shared and subset with fontTools (pinned in `build.ps1` and CI requirements, credited in `NOTICE.txt`). The Windows job `r11-pdf-edit` runs the R12 checks with a temporary self-signed certificate; `inspect-r11-pdf` re-checks with qpdf, Poppler and pdfsig. Fidelity limits are in `FORMAT-MATRIX.md` under "PDF editing fidelity".
+
+Next: green Windows evidence for R11 and R12, then R13.
+
 ## Active R10 · Mo Slides
 
 [Issue #5](https://github.com/iegy/modocs/issues/5) is the technical director's official channel. Review it at every continuation point and before starting a new phase. The [owner instruction](https://github.com/iegy/modocs/issues/5#issuecomment-7424115987) approved R10 after [PR #19](https://github.com/iegy/modocs/pull/19) merged at verified develop `ade10da36921b63dfd7ada75d2a4ff3a83a1bd07`. Work on `feature/r10-mo-slides` targeting develop. Keep R10 open until independent packaged evidence supports review. Only the owner may approve integration and R11.

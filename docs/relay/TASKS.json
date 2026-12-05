@@ -517,8 +517,10 @@
       ],
       "work": "Choose compatible PDF library; rendering, search, create, merge/split/rotate/reorder/delete/extract pages, annotations and safe save.",
       "acceptance": "Independent PDF checks and malformed input tests on Windows.",
-      "status": "pending",
-      "evidence": [],
+      "status": "in_progress",
+      "evidence": [
+        "feature/r11-pdf-foundation (PR #2, stacked on R10 PR #1). PDFium worker gains organize (rotate, move, delete, insert), extract and split, highlight and sticky notes, bounded undo/redo with rollback of failed edits, and create-only save or update of this tab's published copy with the previous version retained. Windows page organizer and close prompt for unsaved PDFs. 13 Python tests including malformed and out-of-budget input. Windows job r11-pdf-edit exercises both distributions; inspect-r11-pdf re-checks order, rotation, annotations, retained version and extract with Poppler. The first Windows run (47556665953) saved, retained and extracted correctly in both distributions but the smoke stalled on the synchronous unsaved-PDF prompt; 4b0aab5 answers it from the message loop."
+      ],
       "blocker": null
     },
     {
@@ -529,8 +531,10 @@
       ],
       "work": "Forms, signing (distinguish handwritten and digital), password encryption/decryption with correct password, compression, watermark, numbering, extraction, comparison, true redaction, supported original-text edits. Mo Smart Compare: text and visual differences for supported documents/PDF; Mo Privacy Shield: local discovery/review of supported hidden metadata, comments and sensitive text, safe export and verified removal. Verify Mo Arabic on supported text contexts and record per-format open/create/edit/save/print/export fidelity in FORMAT-MATRIX.md.",
       "acceptance": "Redaction extraction test, signature and encryption tests, fidelity limitations documented.",
-      "status": "pending",
-      "evidence": [],
+      "status": "in_progress",
+      "evidence": [
+        "feature/r12-advanced-pdf (PR #3, stacked on R11). Password prompt and view-only restricted PDFs, AES-256 protection and cleaning on save, watermark and Arabic page numbers, true redaction (selection, area, every match, Privacy Shield findings) with the rest of a touched line kept searchable, Mo Privacy Shield, form filling, handwritten signature image, SignedCms digital signature from the Windows store, offline verification, Mo Smart Compare and text export. Embedded fonts are shared and subset with fontTools. 21 PDF Python tests pass. Local simulation of the Windows outputs passed the independent qpdf/Poppler/pdfsig inspection; packaged Windows evidence pending. Fidelity limits are recorded in FORMAT-MATRIX.md."
+      ],
       "blocker": null
     },
     {
