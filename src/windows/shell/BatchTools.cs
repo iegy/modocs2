@@ -48,6 +48,13 @@ internal sealed partial class Shell
             case "ImageMemoryPressure": return L("Not enough free memory for this image.");
             case "UnreadableImage": return L("The image could not be read.");
             case "SourceMissing": return L("The file was moved or deleted.");
+            case "ConversionFailed": return L("The file could not be converted.");
+            case "PasswordProtected": return L("Password-protected PDF left unchanged.");
+            case "SignedPdf": return L("Digitally signed PDF left unchanged.");
+            case "UnreadablePdf": return L("The PDF could not be read.");
+            case "PdfTooLarge": return L("PDFs larger than 200 MB are not processed in batches.");
+            case "NothingToDo": return L("Choose at least one option.");
+            case "ConversionRunsInShell": return L("Preview again before running.");
             case "LocalImageRequired": case "RedirectedImage": case "UnsupportedImagePath": return L("Only images on a local drive are supported.");
             default: return L("The batch could not be completed.") + " (" + code + ")";
         }
@@ -75,6 +82,21 @@ internal sealed partial class Shell
         int rolled = ((IEnumerable)reply["results"]).Cast<Dictionary<string, object>>()
             .Count(r => (string)r["action"] == "rolled_back");
         return rolled > 0 ? L("An interrupted batch was found and its files were restored.") : null;
+    }
+
+    // Office files go through the saved-file export service, which stages the
+    // input and publishes the PDF create-only.
+    async Task<string> OfficeToPdf(BatchRun run, Dictionary<string, object> item, int index) {
+        string target = (string)item["target"];
+        Directory.CreateDirectory(Path.GetDirectoryName(target));
+        if (File.Exists(target) || Directory.Exists(target)) return "Exists";
+        string state = await ExportFile((string)item["source"], target);
+        return state == "completed" ? null : state == "cancelled" ? "Cancelled" : state == "busy" ? "Busy" : "ConversionFailed";
+    }
+
+    async void CancelExport() {
+        if (exportResult == null) return;
+        try { await exports.Call(new { cmd = "cancel" }); } catch (Exception ex) { Error(ex); }
     }
 
     static ComboBox BatchChoice(string name, string[] keys, string[] labels, string accessible) {
@@ -136,8 +158,9 @@ internal sealed partial class Shell
             row(caption(L("Only files matching")), include, caption(L("Skip files matching")), exclude);
             row(null, recursive, null, null);
 
-            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images" },
-                new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files"), L("Convert images") }, L("Operation"));
+            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images", "documents", "pdfs" },
+                new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files"), L("Convert images"),
+                    L("Office files to PDF"), L("Clean or compress PDFs") }, L("Operation"));
             var sort = BatchChoice("batchSort", new[] { "name", "date", "size", "type" },
                 new[] { L("Name"), L("Date modified"), L("Size"), L("Type") }, L("Order"));
             var descending = new CheckBox { Name = "batchDescending", Text = L("Descending"), AutoSize = true };
@@ -197,6 +220,18 @@ internal sealed partial class Shell
             imageRow(caption(L("Opacity %")), opacity, null, keepDate);
             imageRow(null, metadataNote, null, null);
 
+            var pdfRows = new List<Control>();
+            var pdfMetadata = new CheckBox { Name = "batchPdfMetadata", Text = L("Remove author and other metadata"), AutoSize = true, Checked = true };
+            var pdfAttachments = new CheckBox { Name = "batchPdfAttachments", Text = L("Remove attached files"), AutoSize = true };
+            var pdfScripts = new CheckBox { Name = "batchPdfScripts", Text = L("Remove scripts and automatic actions"), AutoSize = true };
+            var pdfCompress = new CheckBox { Name = "batchPdfCompress", Text = L("Compress (never larger than the original)"), AutoSize = true };
+            var pdfNote = new Label { Text = L("Password-protected and digitally signed PDFs are left unchanged so their protection and signatures stay valid."),
+                AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 6, 3, 3) };
+            row(null, pdfMetadata, null, pdfAttachments);
+            row(null, pdfScripts, null, pdfCompress);
+            row(null, pdfNote, null, null);
+            pdfRows.AddRange(new Control[] { pdfMetadata, pdfAttachments, pdfScripts, pdfCompress, pdfNote });
+
             var copy = new RadioButton { Name = "batchCopy", Text = L("Copy results to another folder"), AutoSize = true, Checked = true };
             var inPlace = new RadioButton { Name = "batchInPlace", Text = L("Rename or move the original files"), AutoSize = true };
             var destination = field("batchDestination", L("Destination folder"));
@@ -245,20 +280,22 @@ internal sealed partial class Shell
 
             string planId = null, planMode = null, planKind = null;
             List<Dictionary<string, object>> planItems = null;
-            ImageBatchRun images = null;
+            BatchRun images = null;
             bool active = false, closeWhenDone = false;
             var poll = new Timer { Interval = 200 };
 
             Action refresh = delegate {
                 string kind = BatchKey(operation);
-                foreach (var control in renameRows) control.Visible = kind == "rename" || kind == "images";
+                bool converting = kind == "images" || kind == "documents" || kind == "pdfs";
+                foreach (var control in pdfRows) control.Visible = kind == "pdfs";
+                foreach (var control in renameRows) control.Visible = kind == "rename" || converting;
                 foreach (var control in imageRows) control.Visible = kind == "images";
-                if (kind == "images" && !copy.Checked) copy.Checked = true;
+                if (converting && !copy.Checked) copy.Checked = true;
                 by.Visible = byCaption.Visible = kind == "organize";
                 foreach (Control control in form.Controls) if (!(control is Label)) control.Enabled = !active;
                 if (!active) {
                     copy.Enabled = inPlace.Enabled = collision.Enabled = errors.Enabled = kind != "duplicates";
-                    inPlace.Enabled = kind != "duplicates" && kind != "images";
+                    inPlace.Enabled = kind != "duplicates" && !converting;
                     quality.Enabled = BatchKey(format) != "png";
                     destination.Enabled = destinationBrowse.Enabled = kind != "duplicates" && copy.Checked;
                 }
@@ -296,6 +333,8 @@ internal sealed partial class Shell
                     { "sort", BatchKey(sort) }, { "descending", descending.Checked }, { "kind", BatchKey(operation) },
                     { "mode", copy.Checked ? "copy" : "inplace" }, { "destination", destination.Text.Trim() },
                     { "collision", BatchKey(collision) }, { "by", BatchKey(by) }, { "labels", labels }, { "output", BatchKey(format) },
+                    { "pdf", new Dictionary<string, object> { { "metadata", pdfMetadata.Checked }, { "attachments", pdfAttachments.Checked },
+                        { "javascript", pdfScripts.Checked }, { "compress", pdfCompress.Checked } } },
                     { "rules", new Dictionary<string, object> {
                         { "template", template.Text }, { "prefix", prefix.Text }, { "suffix", suffix.Text },
                         { "find", find.Text }, { "replace", replace.Text }, { "case", BatchKey(letterCase) },
@@ -344,7 +383,7 @@ internal sealed partial class Shell
                 else if (status.ContainsKey("report"))
                     foreach (Dictionary<string, object> o in (IEnumerable)readReport((string)status["report"]))
                         rows.Add(new[] { (string)o["source"], o["target"] as string ?? "", (string)o["outcome"] == "done" ? L("Done") :
-                            L("Failed") + (o["error"] != null ? " (" + o["error"] + ")" : "") });
+                            L("Failed") + (o["error"] != null ? " (" + BatchMessage((string)o["error"]) + ")" : "") });
                 preview.VirtualListSize = rows.Count;
             };
 
@@ -403,7 +442,9 @@ internal sealed partial class Shell
                         count("ok"), count("unchanged"), count("conflict") + count("invalid")) +
                         (blocked ? " " + L("A name is already used, so the plan stops before running.") : "") +
                         (reply.ContainsKey("unsupported") && Convert.ToInt32(reply["unsupported"]) > 0 ?
-                            " " + String.Format(L("{0} files are not JPEG or PNG and were left out."), reply["unsupported"]) : "");
+                            " " + String.Format(planKind == "documents" ? L("{0} files are not DOCX, XLSX or PPTX and were left out.") :
+                                planKind == "pdfs" ? L("{0} files are not PDFs and were left out.") :
+                                L("{0} files are not JPEG or PNG and were left out."), reply["unsupported"]) : "");
                 } catch (Exception ex) { fail(ex); planId = null; }
                 refresh();
             };
@@ -415,11 +456,13 @@ internal sealed partial class Shell
                     String.Format(L("Rename or move {0} original files? If anything fails, every file is restored."), rows.Count),
                     "Run") != DialogResult.Yes) return;
                 try {
-                    if (planKind == "images") {
-                        images = new ImageBatchRun(planId, planItems, new ImageBatchOptions {
-                            MaxWidth = (int)maxWidth.Value, MaxHeight = (int)maxHeight.Value, Output = BatchKey(format),
-                            Quality = (int)quality.Value, Watermark = watermark.Text, Position = BatchKey(position),
-                            Opacity = (int)opacity.Value, KeepDate = keepDate.Checked, OnError = BatchKey(errors) }, batchJournal);
+                    if (planKind == "images" || planKind == "documents") {
+                        images = new BatchRun(planId, planItems, BatchKey(errors), batchJournal, planKind == "images" ?
+                            ImageConverter.For(new ImageBatchOptions {
+                                MaxWidth = (int)maxWidth.Value, MaxHeight = (int)maxHeight.Value, Output = BatchKey(format),
+                                Quality = (int)quality.Value, Watermark = watermark.Text, Position = BatchKey(position),
+                                Opacity = (int)opacity.Value, KeepDate = keepDate.Checked }) : OfficeToPdf);
+                        if (planKind == "documents") images.Cancelling += CancelExport;
                         images.Start();
                     } else
                     await BatchWorker.Call(new { cmd = "run", id = planId, journal = batchJournal, confirmed = inplace,

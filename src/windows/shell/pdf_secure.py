@@ -300,6 +300,52 @@ def finalize(data, password=None, owner=None, compress=False, metadata=False, at
         return buffer.getvalue()
 
 
+class CopyRefused(ValueError):
+    """A PDF Mo Batch leaves alone rather than weaken: encrypted, signed or unreadable."""
+
+
+def _signed(pdf):
+    form = pdf.Root.get("/AcroForm")
+    if form is None:
+        return False
+    pending = list(form.get("/Fields", []))
+    while pending:
+        field = pending.pop()
+        if field.get("/FT") == "/Sig" and "/V" in field:
+            return True
+        pending.extend(field.get("/Kids", []))
+    return False
+
+
+def clean_copy(data, compress=False, metadata=False, attachments=False, javascript=False):
+    """Bytes for a cleaned or compressed copy, for Mo Batch. Encrypted PDFs are
+    refused (re-saving would drop their protection or restrictions) and so are
+    signed ones (re-saving would invalidate the signature). A compress-only copy
+    that would not be smaller keeps the original bytes."""
+    try:
+        pdf = pikepdf.open(io.BytesIO(data))
+    except pikepdf.PasswordError:
+        raise CopyRefused("PasswordProtected") from None
+    except pikepdf.PdfError:
+        raise CopyRefused("UnreadablePdf") from None
+    with pdf:
+        if pdf.is_encrypted:
+            raise CopyRefused("PasswordProtected")
+        if _signed(pdf):
+            raise CopyRefused("SignedPdf")
+        _strip(pdf, metadata, attachments, javascript)
+        options = {}
+        if compress:
+            options.update(object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True,
+                           recompress_flate=True)
+        buffer = io.BytesIO()
+        pdf.save(buffer, **options)
+        result = buffer.getvalue()
+    if compress and not (metadata or attachments or javascript) and len(result) >= len(data):
+        return data
+    return result
+
+
 def _literal_offsets(data, marker):
     at = data.find(marker)
     if at < 0 or data.find(marker, at + 1) >= 0:

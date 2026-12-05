@@ -70,6 +70,12 @@ class Worker:
             elif req.get("kind") == "images":
                 plan = be.image_plan(entries, req["root"], req.get("rules") or {}, req.get("output", "keep"),
                                      req.get("destination"), req.get("collision", "suffix"))
+            elif req.get("kind") == "documents":
+                plan = be.document_plan(entries, req["root"], req.get("rules") or {}, req.get("destination"),
+                                        req.get("collision", "suffix"))
+            elif req.get("kind") == "pdfs":
+                plan = be.pdf_plan(entries, req["root"], req.get("rules") or {}, req.get("pdf"), req.get("destination"),
+                                   req.get("collision", "suffix"))
             elif req.get("kind") == "rename":
                 plan = be.rename_plan(entries, req["root"], req.get("rules") or {}, req.get("mode", "copy"),
                                       req.get("destination"), req.get("collision", "suffix"))
@@ -83,8 +89,8 @@ class Worker:
         if cmd == "run":
             if self.plan is None or self.plan["id"] != req.get("id"):
                 raise be.BatchError("PlanChanged")
-            if self.plan["kind"] == "images":
-                raise be.BatchError("ImagesRunInShell")
+            if self.plan["kind"] in ("images", "documents"):
+                raise be.BatchError("ConversionRunsInShell")
             if self.plan["mode"] == "inplace" and not req.get("confirmed"):
                 raise be.BatchError("ConfirmationRequired")
             self.runner = be.Runner(self.plan, req["journal"], req.get("on_error", "stop"))

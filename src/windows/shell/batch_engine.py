@@ -58,6 +58,10 @@ class BatchError(ValueError):
     """A request the plan cannot satisfy. The message is a stable code."""
 
 
+class ItemRefused(Exception):
+    """One file cannot be processed; the run goes on by its error policy."""
+
+
 class Entry:
     __slots__ = ("path", "rel", "size", "mtime")
 
@@ -370,28 +374,55 @@ def rename_plan(entries, root, rules, mode="copy", destination=None, collision="
 
 IMAGE_INPUT = {".jpg", ".jpeg", ".png"}
 IMAGE_OUTPUT = {"keep": None, "jpeg": ".jpg", "png": ".png"}
+DOCUMENT_INPUT = {".docx", ".xlsx", ".pptx"}  # the verified Office-to-PDF adapter pairs
 
 
-def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
-    """Plan converted copies of JPEG and PNG images. The shell decodes and
-    encodes the pixels; originals are never modified, so images always go to
-    another folder. Other files are counted as unsupported and left alone."""
-    if output not in IMAGE_OUTPUT:
-        raise BatchError("UnknownImageFormat")
-    plan = _new_plan("images", "copy", root, destination)
-    plan["output"] = output
+def _convert_plan(kind, entries, root, rules, destination, collision, inputs, extension):
+    """Plan converted copies in another folder. The shell produces the files;
+    originals are only read. Other files are counted as unsupported."""
+    plan = _new_plan(kind, "copy", root, destination)
     plan["unsupported"] = 0
     index = 0
     for entry in entries:
-        if entry.ext.casefold() not in IMAGE_INPUT:
+        if entry.ext.casefold() not in inputs:
             plan["unsupported"] += 1
             continue
         stem = new_name(entry, index, dict(rules, keep_extension=False))
         index += 1
-        extension = IMAGE_OUTPUT[output] or (".jpg" if entry.ext.casefold() == ".jpeg" else entry.ext.casefold())
         folder = Path(plan["base"], *Path(entry.rel).parent.parts)
-        plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension)), "size": entry.size})
+        plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension(entry))), "size": entry.size})
     return _resolve(plan, collision)
+
+
+PDF_LIMIT = 200 * 1024 * 1024  # bytes held in memory for one cleaned copy
+
+
+def pdf_plan(entries, root, rules, options=None, destination=None, collision="suffix"):
+    """Cleaned or compressed PDF copies, produced by the runner with pdf_secure."""
+    options = {key: bool((options or {}).get(key)) for key in ("compress", "metadata", "attachments", "javascript")}
+    if not any(options.values()):
+        raise BatchError("NothingToDo")
+    plan = _convert_plan("pdfs", entries, root, rules, destination, collision, {".pdf"}, lambda entry: ".pdf")
+    plan["transform"] = options
+    return plan
+
+
+def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
+    """JPEG and PNG copies, decoded and encoded by the shell."""
+    if output not in IMAGE_OUTPUT:
+        raise BatchError("UnknownImageFormat")
+
+    def extension(entry):
+        return IMAGE_OUTPUT[output] or (".jpg" if entry.ext.casefold() == ".jpeg" else entry.ext.casefold())
+
+    plan = _convert_plan("images", entries, root, rules, destination, collision, IMAGE_INPUT, extension)
+    plan["output"] = output
+    return plan
+
+
+def document_plan(entries, root, rules, destination=None, collision="suffix"):
+    """PDF copies of DOCX, XLSX and PPTX files through the Office export service."""
+    return _convert_plan("documents", entries, root, rules, destination, collision, DOCUMENT_INPUT, lambda entry: ".pdf")
 
 
 def organize_plan(entries, root, by="type", mode="copy", destination=None, labels=None, collision="suffix"):
@@ -740,9 +771,18 @@ class Runner:
                         self.hook("copy", item)
                     Path(item["target"]).parent.mkdir(parents=True, exist_ok=True)
                     journal.write(i=index, part=part)
-                    self._copy_one(item["source"], part)
+                    if self.plan.get("transform"):
+                        self._clean_one(item["source"], part, self.plan["transform"])
+                    else:
+                        self._copy_one(item["source"], part)
                     _publish(part, item["target"])
                     self._record(item, "done")
+                    break
+                except ItemRefused as refused:
+                    self._discard(part)
+                    self._record(item, "failed", str(refused))
+                    if self.on_error == "stop":
+                        raise BatchError("StoppedOnError")
                     break
                 except BatchError:
                     self._discard(part)
@@ -771,6 +811,26 @@ class Runner:
             writer.flush()
             os.fsync(writer.fileno())
         info = os.stat(source)
+        os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    def _clean_one(self, source, part, options):
+        import pdf_secure  # pikepdf loads only for PDF runs
+        info = os.stat(source)
+        if info.st_size > PDF_LIMIT:
+            raise ItemRefused("PdfTooLarge")
+        with open(source, "rb") as reader:
+            data = reader.read()
+        self._step()
+        try:
+            result = pdf_secure.clean_copy(data, **options)
+        except pdf_secure.CopyRefused as refused:
+            raise ItemRefused(str(refused)) from None
+        except Exception:  # noqa: BLE001 - a damaged PDF fails this file only
+            raise ItemRefused("UnreadablePdf") from None
+        with open(part, "xb") as writer:
+            writer.write(result)
+            writer.flush()
+            os.fsync(writer.fileno())
         os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     @staticmethod

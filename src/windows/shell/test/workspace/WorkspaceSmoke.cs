@@ -1161,9 +1161,23 @@ internal static class WorkspaceSmoke
     // three kinds of true redaction, handwritten image, form filling, digital
     // signing with a Windows certificate and offline verification. The Linux
     // inspect-r12-pdf job re-checks the outputs with qpdf and Poppler.
+    // A one-page PDF whose document information names an author.
+    static byte[] MinimalPdf(string author) {
+        var objects = new[] { "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>", "<< /Author (" + author + ") /Title (Draft) >>" };
+        var pdf = new System.Text.StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (int i = 0; i < objects.Length; i++) { offsets.Add(pdf.Length); pdf.Append(i + 1).Append(" 0 obj\n").Append(objects[i]).Append("\nendobj\n"); }
+        int xref = pdf.Length;
+        pdf.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (int offset in offsets) pdf.Append(offset.ToString("D10")).Append(" 00000 n \n");
+        pdf.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R /Info 4 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+        return System.Text.Encoding.ASCII.GetBytes(pdf.ToString());
+    }
+
     // R13 Mo Batch: a copy rename with Arabic numerals, an in-place organize
     // that is undone byte for byte, and a duplicate search that deletes nothing.
-    static async Task CheckBatch(Shell shell, string evidence) {
+    static async Task CheckBatch(Shell shell, string evidence, string fixtures) {
         string root = Path.Combine(evidence, "batch-photos"), output = Path.Combine(evidence, "batch-copies");
         Directory.CreateDirectory(root);
         var originals = new Dictionary<string, byte[]>();
@@ -1309,9 +1323,58 @@ internal static class WorkspaceSmoke
         Require(Directory.GetFiles(web).Length == 2 && File.ReadAllText(Path.Combine(pictures, "notes.txt")) == "not an image" &&
             new FileInfo(Path.Combine(pictures, "photo.jpg")).Length > 0, "Only finished copies published; originals kept");
         Capture(shell, evidence, "batch-images");
+
+        // Office files to PDF through the export service, one at a time.
+        string office = Path.Combine(evidence, "batch-office"), pdfs = Path.Combine(evidence, "batch-pdf");
+        Directory.CreateDirectory(office);
+        foreach (string name in new[] { "writer.docx", "calc.xlsx", "impress.pptx" })
+            File.Copy(Path.Combine(fixtures, name), Path.Combine(office, "تقرير " + name), true);
+        File.WriteAllText(Path.Combine(office, "readme.txt"), "left alone");
+        var officeBytes = Directory.GetFiles(office).ToDictionary(f => f, File.ReadAllBytes);
+        ((ComboBox)named("batchOperation")).SelectedIndex = 4;
+        Require(((RadioButton)named("batchCopy")).Checked && !named("batchInPlace").Enabled && !named("batchWatermark").Visible, "PDF copies only");
+        named("batchSource").Text = office;
+        named("batchDestination").Text = pdfs;
+        named("batchTemplate").Text = "{name}";
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview PDF copies: " + summary.Text);
+        Require(preview.VirtualListSize == 3, "Three Office files planned: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(pdfs), "PDF run started");
+        await Wait(() => plan.Enabled && !named("batchProgress").Visible, "PDF run finished: " + summary.Text, 240000);
+        var made = Directory.Exists(pdfs) ? Directory.GetFiles(pdfs).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
+        Require(made.SequenceEqual(new[] { "تقرير calc.pdf", "تقرير impress.pdf", "تقرير writer.pdf" }) &&
+            made.All(n => { var head = new byte[5]; using (var f = File.OpenRead(Path.Combine(pdfs, n))) f.Read(head, 0, 5);
+                return System.Text.Encoding.ASCII.GetString(head) == "%PDF-"; }), "Three PDFs published: " + String.Join(", ", made) + " | " + summary.Text);
+        Require(officeBytes.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) &&
+            Directory.GetFileSystemEntries(pdfs).Length == 3, "Office originals unchanged, no staging left behind");
+        Capture(shell, evidence, "batch-office");
+
+        // Cleaned PDF copies: metadata removed, damaged files fail alone.
+        string papers = Path.Combine(evidence, "batch-papers"), cleaned = Path.Combine(evidence, "batch-cleaned");
+        Directory.CreateDirectory(papers);
+        File.WriteAllBytes(Path.Combine(papers, "signed off.pdf"), MinimalPdf("Private Person"));
+        File.WriteAllText(Path.Combine(papers, "broken.pdf"), "not really a PDF");
+        ((ComboBox)named("batchOperation")).SelectedIndex = 5;
+        Require(((CheckBox)named("batchPdfMetadata")).Checked && named("batchPdfCompress").Visible && !named("batchInPlace").Enabled, "PDF cleaning options");
+        named("batchSource").Text = papers;
+        named("batchDestination").Text = cleaned;
+        ((ComboBox)named("batchErrors")).SelectedIndex = 1;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview cleaned PDFs: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(cleaned), "Cleaning started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 1, 1) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 1, 1), "Cleaning result: " + summary.Text);
+        byte[] clean = File.ReadAllBytes(Path.Combine(cleaned, "signed off.pdf"));
+        Require(System.Text.Encoding.ASCII.GetString(clean, 0, 5) == "%PDF-" &&
+            System.Text.Encoding.ASCII.GetString(clean).IndexOf("Private Person", StringComparison.Ordinal) < 0 &&
+            System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(papers, "signed off.pdf"))).Contains("Private Person") &&
+            Directory.GetFiles(cleaned).Length == 1, "Author removed from the copy only");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned");
     }
 
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
@@ -3660,7 +3723,7 @@ internal static class WorkspaceSmoke
                     await CheckPdfEdits(shell,args[1],args[2]);
                     await CheckPdfAdvanced(shell,args[1],args[2]);
                 }
-                else if (args[0]=="batch") await CheckBatch(shell,args[1]);
+                else if (args[0]=="batch") await CheckBatch(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {
