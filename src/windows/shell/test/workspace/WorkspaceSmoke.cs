@@ -1114,14 +1114,20 @@ internal static class WorkspaceSmoke
         Require(await viewer.Export(new { cmd = "extract", pages = new[] { 0, 1 }, path_out = extracted }) && File.Exists(extracted), "Extract two pages");
 
         Require(await viewer.Edit(new { cmd = "delete", pages = new[] { 6 } }, 0) && viewer.Dirty, "Unsaved edit before close");
-        var closing = shell.CloseDocument(tab);
+        // The PDF prompt opens before CloseDocument's first await, so start
+        // the close from the message loop and answer the modal from here.
+        Task<bool> closing = null;
+        shell.BeginInvoke((Action)delegate { closing = shell.CloseDocument(tab); });
         await Wait(() => Application.OpenForms["SavePdfBeforeClosing"] != null, "PDF close asks about unsaved edits");
         ((Button)Application.OpenForms["SavePdfBeforeClosing"].Controls.Find("cancel", true).Single()).PerformClick();
-        Require(!await closing && shell.Current == tab && viewer.Dirty, "Cancel keeps the edited PDF open");
-        closing = shell.CloseDocument(tab);
+        await Wait(() => closing != null && closing.IsCompleted, "Cancelled PDF close returns");
+        Require(!closing.Result && shell.Current == tab && viewer.Dirty, "Cancel keeps the edited PDF open");
+        closing = null;
+        shell.BeginInvoke((Action)delegate { closing = shell.CloseDocument(tab); });
         await Wait(() => Application.OpenForms["SavePdfBeforeClosing"] != null, "PDF close asks again");
         ((Button)Application.OpenForms["SavePdfBeforeClosing"].Controls.Find("discard", true).Single()).PerformClick();
-        Require(await closing, "Discard closes the PDF");
+        await Wait(() => closing != null && closing.IsCompleted, "Discarded PDF close returns");
+        Require(closing.Result, "Discard closes the PDF");
 
         Require(await shell.OpenDocument(copy), "Reopen saved PDF " + shell.LastError);
         var reopened = shell.Current.PdfView;
