@@ -2,7 +2,7 @@
 
 ## R13 · Mo Batch, then conversion and Mo Automation
 
-R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) merged through PR #4 after Windows run 47572918834. Part 2 (Office files to PDF, PDF cleaning and compression in batches) merged through PR #5 after Windows run 47575668613. Part 3 (`feature/r13-automation-recipes`) adds Mo Automation.
+R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) merged through PR #4 after Windows run 47572918834. Part 2 (Office files to PDF, PDF cleaning and compression in batches) merged through PR #5 (672f465) after Windows run 47575668613. Part 3 (`feature/r13-automation-recipes`) adds Mo Automation.
 
 - `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run. Copy items may carry an action (`copy`, `clean`, or `image`/`office` produced by the shell).
 - `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last. Recipe commands: `assist`, `preflight`, `recipes`, `save_recipe`, `delete_recipe`, `record_run`, `recipe_history`, `pending`, `mark_seen`, `clean_stages`; `plan` accepts `kind: step` and an explicit `only` file list.
@@ -12,8 +12,10 @@ R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, w
 - `AutomationSchedule.cs`: opt-in daily/weekly Windows scheduled task (`schtasks`, current user, `MoDocs.exe --run-recipe <id>`) and folder watching while MoDocs is open; both ask first (only new files, or include existing). Unattended runs take files once, skip partial downloads and files changed in the last 3 s, refuse overlapping folders and stop at shutdown.
 - Windows job `r13-batch` drives Mo Batch and Mo Automation on both distributions (`client.ps1` `MODOCS_R13_BATCH`, `run.ps1 -BatchOnly`); `verified-packages` requires it on `feature/r13-*`.
 - Measured (Linux, Python 3.13): 3,000 files through rename then organize in about 10 s with an 8.7 MB peak (`tests/test_recipe.py` `Scale`).
+- Measured on Windows: the `automation-scale` phase (portable copy only, `MODOCS_AUTOMATION_SCALE`) runs 100 Arabic-named Word documents through to PDF, cleaned and compressed, then numbered, and writes time and memory to `automation-scale.json` in the evidence.
+- Recipes are shared as `.modocs-recipe` files (Export/Import); folders, watching and schedules are never exported.
 
-Next in R13: a measured 100-document Office recipe on Windows, recipe export/import as a file, and the remaining supported extraction. Then R14.
+Next in R13: the remaining supported extraction (text from PDF/Office into .txt, images out of PDF) as recipe steps and in Mo Batch. Then R14.
 
 ## R11 and R12 · Mo PDF (merged)
 
