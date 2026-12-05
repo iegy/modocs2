@@ -1,0 +1,1 @@
+Server smoke | Microsoft Windows Server 2025 Datacenter | build 26100 | native x64 | session 2

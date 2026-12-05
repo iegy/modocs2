@@ -43,7 +43,10 @@ public static class ClientDesktop
             if (!CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, null, ref startup, out child))
                 throw new Win32Exception();
             try {
-                if (WaitForSingleObject(child.process, 900000) != 0) {
+                // Both mixed suites and the Writer checks share this desktop.
+                // Their own per-phase deadlines still apply inside client.ps1.
+                uint desktopDeadlineMs = (uint)TimeSpan.FromMinutes(22).TotalMilliseconds;
+                if (WaitForSingleObject(child.process, desktopDeadlineMs) != 0) {
                     using (var process = System.Diagnostics.Process.GetProcessById((int)child.pid)) process.Kill(true);
                     throw new TimeoutException("Client desktop test did not exit");
                 }

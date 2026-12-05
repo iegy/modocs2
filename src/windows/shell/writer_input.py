@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import XMLParser
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from office_input import ActiveContentError, ExternalLinkError, package_entries
+from office_input import ActiveContentError, ExternalLinkError, package_entries, passive_web_url
 
 ODT_MIME = "application/vnd.oasis.opendocument.text"
 OTT_MIME = "application/vnd.oasis.opendocument.text-template"
@@ -16,6 +16,7 @@ OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
 MANIFEST = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}"
 SCRIPT = "{urn:oasis:names:tc:opendocument:xmlns:script:1.0}"
 DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+PRESENTATION = "{urn:oasis:names:tc:opendocument:xmlns:presentation:1.0}"
 FORM = "{urn:oasis:names:tc:opendocument:xmlns:form:1.0}"
 TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 HREF = "{http://www.w3.org/1999/xlink}href"
@@ -39,13 +40,16 @@ TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 CHART = "{urn:oasis:names:tc:opendocument:xmlns:chart:1.0}"
 ODF_TYPES = {".odt": (ODT_MIME, "text"), ".ott": (OTT_MIME, "text"),
              ".ods": ("application/vnd.oasis.opendocument.spreadsheet", "spreadsheet"),
-             ".ots": ("application/vnd.oasis.opendocument.spreadsheet-template", "spreadsheet")}
+             ".ots": ("application/vnd.oasis.opendocument.spreadsheet-template", "spreadsheet"),
+             ".odp": ("application/vnd.oasis.opendocument.presentation", "presentation"),
+             ".otp": ("application/vnd.oasis.opendocument.presentation-template", "presentation")}
 
 
 class OdfXml:
     """Validate in parser callbacks to avoid holding a second document model."""
 
-    def __init__(self, members, body, charts):
+    def __init__(self, members, body, charts, writer_links=False):
+        self.writer_links = writer_links
         self.members = members
         self.root = None
         self.stack = []
@@ -62,6 +66,7 @@ class OdfXml:
         if (tag.startswith((SCRIPT, FORM)) or tag in {
                 OFFICE + "script", OFFICE + "event-listeners", MANIFEST + "encryption-data",
                 DRAW + "object-ole", DRAW + "plugin", DRAW + "applet", DRAW + "floating-frame",
+                PRESENTATION + "event-listener",
                 TEXT + "dde-connection", TEXT + "dde-connection-decl", TEXT + "execute-macro"}):
             raise ActiveContentError("Unsupported ODF active or encrypted content")
         if tag == DRAW + "object":
@@ -106,6 +111,14 @@ class OdfXml:
             return
         if tag == CHART + "chart" and self.body == "chart" and href == "..":
             return  # The embedded chart reads its containing spreadsheet.
+        xlink = "{http://www.w3.org/1999/xlink}"
+        if (self.writer_links and tag == TEXT + "a" and self.stack[:3] ==
+                [OFFICE + "document-content", OFFICE + "body", OFFICE + "text"]
+                and attributes.get(xlink + "type", "simple") == "simple"
+                and attributes.get(xlink + "actuate", "onRequest") == "onRequest"
+                and attributes.get(xlink + "show", "replace") in {"replace", "new"}
+                and passive_web_url(href)):
+            return
         if href:
             uri = urlsplit(href)
             member = unquote(uri.path).removeprefix("./")
@@ -122,6 +135,7 @@ class OdfXml:
 
 def check_odf(path):
     mime, body = ODF_TYPES[path.suffix.lower()]
+    writer_links = path.suffix.lower() == ".odt"
     with ZipFile(path) as package:
         entries = package_entries(package)
         if (not entries or entries[0].filename != "mimetype" or entries[0].header_offset != 0
@@ -162,7 +176,8 @@ def check_odf(path):
             chart_content = (entry.filename.endswith("/content.xml") and
                              entry.filename.removesuffix("/content.xml") in charts)
             target = OdfXml(members, "chart" if chart_content else body,
-                            charts if entry.filename in roots or chart_content else set())
+                            charts if entry.filename in roots or chart_content else set(),
+                            writer_links=writer_links and entry.filename == "content.xml")
             parser = XMLParser(target=target)
             with package.open(entry) as stream:
                 while chunk := stream.read(65536):

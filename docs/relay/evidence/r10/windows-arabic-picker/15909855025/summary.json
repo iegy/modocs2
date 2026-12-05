@@ -1,0 +1,87 @@
+{
+  "mixed-installed/engine.jsonl": [
+    {
+      "stage": "slide-prepare",
+      "pid": 1224,
+      "time": 1796436088.2386575,
+      "tab": 13,
+      "selection_count": 0,
+      "kind": "other",
+      "state": "context"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 1224,
+      "time": 1796436088.4130433,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.TitleTextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 1224,
+      "time": 1796436088.4428847,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 1224,
+      "time": 1796436088.4966667,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    }
+  ],
+  "mixed-installed/mixed-error.log": [
+    "System.InvalidOperationException: Expected one editable cell or slide text shape"
+  ],
+  "mixed-installed/mixed.log": [
+    "Arabic action=clear confirm=False tab=13 busy=False focused=True readOnly=False",
+    "Arabic result=False state=picker text mismatch error="
+  ],
+  "mixed-portable/engine.jsonl": [
+    {
+      "stage": "slide-prepare",
+      "pid": 5988,
+      "time": 1796436049.9546344,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.TitleTextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 5988,
+      "time": 1796436049.9852157,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 5988,
+      "time": 1796436050.0398738,
+      "tab": 13,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    }
+  ],
+  "mixed-portable/mixed-error.log": [
+    "System.InvalidOperationException: Expected one editable cell or slide text shape"
+  ],
+  "mixed-portable/mixed.log": [
+    "Arabic action=clear confirm=False tab=13 busy=False focused=True readOnly=False",
+    "Arabic result=False state=picker text mismatch error="
+  ],
+  "hashes": [
+    "d2caa48dfd1fcfba0c9853e9356ef9b2e2ed3b0753a8387a343f9b8b6080d8c0  MoDocs-portable-x64.zip",
+    "78b8acccd3190041dc4ddac475cf8b891361aaee62d9cca9b048ba12974ae09b  MoDocs-setup-x64.exe"
+  ]
+}

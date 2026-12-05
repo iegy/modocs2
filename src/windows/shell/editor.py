@@ -4,14 +4,46 @@ import time
 IMPORT_START = time.monotonic()
 import ctypes
 import json
+from itertools import chain
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import threading
 from tempfile import TemporaryDirectory
 import unicodedata
 import uuid
+
+from office_profile import launch_office
+from worker import contain_process_tree
+
+
+def launch_private_office(program, session, language):
+    started = time.monotonic()
+    pipe = "modocs_edit_" + uuid.uuid4().hex
+    return pipe, launch_office(program, session, pipe, language), started
+
+
+def begin_interactive():
+    contain_process_tree()
+    program, session = map(Path, sys.argv[1:])
+    first_line = sys.stdin.buffer.readline()
+    if not first_line:
+        return program, session, (), None, None
+    request = json.loads(first_line)
+    office = error = None
+    try:
+        if not request.get("shared_pipe"):
+            # The protected Office process can start loading while this controller imports
+            # UNO and its editing modules. It still belongs to this controller's job.
+            office = launch_private_office(program, session, request.get("ui_language", "en-US"))
+    except OSError as exc:
+        error = exc
+    return program, session, chain((request,), map(json.loads, sys.stdin.buffer)), office, error
+
+
+bootstrap_time = time.monotonic()
+startup = begin_interactive() if __name__ == "__main__" else ()
+bootstrap_seconds = time.monotonic() - bootstrap_time
 
 import uno
 import unohelper
@@ -28,13 +60,13 @@ from calc_table import (edit_table, insert_column_chart, insert_sum_pivot, pivot
 from calc_pivot import load_captions, save_captions
 from arabic_tools import edit_cell, prepare_cell, edit as edit_arabic
 from arabic_tools import grouped as text_undo, selection as text_selection
-from office_profile import prepare_profile
+from slide_arabic import copy_notes_format, edit_slide_text, notes_shape, prepare_slide_text, selected_shape
 from session_files import MAX_BYTES, FORMATS, VIEW_ONLY, OFFICE_TEMPLATES, local_path, save_copy, snapshot, update_owned_copy
-from worker import contain_process_tree
 
 PRINT_LOCK = threading.Lock()
 WRITER_FORMATS = {".docx", ".odt", ".rtf", ".doc"}
 WRITER_PACKAGE_FORMATS = {".docx", ".odt"}
+PRESENTATION_FORMATS = {".pptx", ".odp", ".ppt"}
 WRITER_FORMAT_COMMANDS = {
     "cut": ".uno:Cut", "copy": ".uno:Copy", "paste": ".uno:Paste",
     "bold": ".uno:Bold", "italic": ".uno:Italic", "underline": ".uno:Underline",
@@ -46,6 +78,21 @@ CALC_FORMAT_COMMANDS = {
     "wrap": ".uno:WrapText", "currency": ".uno:NumberFormatCurrency",
     "percent": ".uno:NumberFormatPercent", "freeze": ".uno:FreezePanes",
     "sheet_rtl": ".uno:SheetRightToLeft", "refresh_pivot": ".uno:RecalcPivotTable",
+    "undo": ".uno:Undo", "redo": ".uno:Redo",
+}
+
+SLIDE_FORMAT_COMMANDS = {
+    "insert_slide": ".uno:InsertPage", "duplicate_slide": ".uno:DuplicatePage",
+    "delete_slide": ".uno:DeletePage", "move_slide_up": ".uno:MovePageUp",
+    "move_slide_down": ".uno:MovePageDown", "slide_sorter": ".uno:SlideSorterMultiPaneGUI",
+    "normal_slides": ".uno:NormalMultiPaneGUI", "slide_notes": ".uno:NotesMode",
+    "slide_show": ".uno:Presentation", "show_from_slide": ".uno:PresentationCurrentSlide",
+    "slide_text_box": ".uno:Text", "slide_rectangle": ".uno:Rect",
+    "slide_ellipse": ".uno:Ellipse", "slide_table": ".uno:InsertTable",
+    "slide_title_layout": ".uno:AssignLayout?WhatLayout:long=19",
+    "slide_blank_layout": ".uno:AssignLayout?WhatLayout:long=20",
+    "slide_themes": ".uno:SidebarDeck.SdMasterPagesDeck",
+    "slide_transitions": ".uno:SidebarDeck.SdSlideTransitionDeck",
     "undo": ".uno:Undo", "redo": ".uno:Redo",
 }
 
@@ -135,16 +182,21 @@ def writer_contents_update(doc):
     return {}
 
 
-def writer_picture(doc, request, provider):
+def staged_picture(request, provider):
     path = local_path(request["path"])
     if path.suffix != ".png":
-        raise ValueError("Expected a staged Writer image")
+        raise ValueError("Expected a staged PNG image")
     graphic = provider.queryGraphic((prop("URL", path.as_uri()),))
     if graphic is None:
-        raise ValueError("Could not decode the staged Writer image")
+        raise ValueError("Could not decode the staged image")
     pixels = graphic.SizePixel
     if pixels.Width <= 0 or pixels.Height <= 0:
-        raise ValueError("Writer image has no raster dimensions")
+        raise ValueError("Image has no raster dimensions")
+    return graphic, pixels
+
+
+def writer_picture(doc, request, provider):
+    graphic, pixels = staged_picture(request, provider)
     style = writer_page_style(doc)
     max_width = style.Width - style.LeftMargin - style.RightMargin
     max_height = style.Height - style.TopMargin - style.BottomMargin
@@ -157,6 +209,26 @@ def writer_picture(doc, request, provider):
     picture.Width = max(1, round(pixels.Width * scale))
     picture.Height = max(1, round(pixels.Height * scale))
     return insert_writer_content(doc, picture, request["undo_label"])
+
+
+def slide_picture(doc, request, provider):
+    graphic, pixels = staged_picture(request, provider)
+    page = doc.CurrentController.CurrentPage
+    if page.Width <= 0 or page.Height <= 0:
+        raise ValueError("Slide has no picture area")
+    scale = min(2540.0 / 96, page.Width * .8 / pixels.Width, page.Height * .8 / pixels.Height)
+    size = uno.createUnoStruct("com.sun.star.awt.Size", max(1, round(pixels.Width * scale)),
+                              max(1, round(pixels.Height * scale)))
+    position = uno.createUnoStruct("com.sun.star.awt.Point", (page.Width - size.Width) // 2,
+                                  (page.Height - size.Height) // 2)
+    picture = doc.createInstance("com.sun.star.drawing.GraphicObjectShape")
+    picture.setSize(size)
+    picture.setPosition(position)
+    picture.Graphic = graphic
+    with text_undo(doc, request["undo_label"]):
+        page.add(picture)
+    doc.CurrentController.select(picture)
+    return {}
 
 
 def writer_track(doc, enabled):
@@ -221,6 +293,53 @@ def format_selection(frame, transformer, dispatcher, commands, action=None):
     # UNO Undo and Redo can return an empty result after a successful mutation.
     dispatcher.executeDispatch(frame, command, "_self", 0, (prop("OnMainThread", True),))
     return {"dispatched": True}
+
+
+def add_notes(doc, text, title, dispatcher, toolkit):
+    controller = doc.CurrentController
+    page = controller.CurrentPage
+    notes = notes_shape(page)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if notes is None or notes.String or not text.strip() or len(text) > 4096:
+        raise ValueError("Expected an empty notes placeholder and bounded note text")
+
+    def dispatch(command):
+        dispatcher.executeDispatch(controller.Frame, ".uno:" + command, "_self", 0, (prop("OnMainThread", True),))
+        toolkit.reschedule()
+        toolkit.waitUntilAllIdlesDispatched()
+
+    notes_page = page.getNotesPage()
+    old_order = notes.ZOrder
+    added = False
+    dispatch("NotesMode")
+    try:
+        with text_undo(doc, title):
+            replacement = doc.createInstance("com.sun.star.presentation.NotesShape")
+            notes_page.add(replacement)
+            added = True
+            replacement.Style = notes.Style
+            replacement.Position, replacement.Size = notes.Position, notes.Size
+            replacement.String = text
+            copy_notes_format(notes, replacement)
+            # SdDrawPage.remove() unregisters the presentation role before
+            # recording undo. Impress Delete retains that role on restoration.
+            if not controller.select(notes) or selected_shape(doc) != notes:
+                raise RuntimeError("Cannot select the original presenter notes placeholder")
+            dispatch("Delete")
+            if notes_shape(page) != replacement:
+                raise RuntimeError("Impress did not replace the selected notes placeholder")
+            if replacement.ZOrder != old_order:
+                replacement.ZOrder = old_order
+            if replacement.String != text:
+                raise RuntimeError("Impress did not commit the presenter note")
+    except Exception:
+        # Undo only the group created by this call if a native edit failed.
+        if added and doc.UndoManager.isUndoPossible() and doc.UndoManager.CurrentUndoActionTitle == title:
+            doc.UndoManager.undo()
+        raise
+    finally:
+        dispatch("NormalMultiPaneGUI")
+    return {}
 
 
 def writer_style(doc, request):
@@ -370,21 +489,14 @@ class TabEvents(unohelper.Base, XModifyListener, XKeyHandler):
 
 
 class Editor:
-    def __init__(self, program, session, shared_pipe=None, ui_language="en-US"):
-        started = time.monotonic()
+    def __init__(self, program, session, shared_pipe=None, ui_language="en-US", started_office=None):
         self.session = session
         self.tabs = {}
-        pipe = shared_pipe or "modocs_edit_" + uuid.uuid4().hex
+        if shared_pipe:
+            pipe, self.office, started = shared_pipe, None, time.monotonic()
+        else:
+            pipe, self.office, started = started_office or launch_private_office(program, session, ui_language)
         address = "pipe,name=" + pipe + ";urp"
-        self.office = None
-        if not shared_pipe:
-            profile = prepare_profile(program, session)
-            self.office = subprocess.Popen(
-                [str(program / "soffice.exe"), "-env:UserInstallation=" + profile.as_uri(),
-                 "--nologo", "--nodefault", "--norestore", "--nofirststartwizard", "--language=" + ui_language,
-                 "--accept=" + address + ";StarOffice.ServiceManager"],
-                cwd=program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
         local = uno.getComponentContext()
         resolver = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", local)
         deadline = time.monotonic() + 35
@@ -428,8 +540,8 @@ class Editor:
                 if template in ("sheet", "budget", "ods", "xls"):
                     url = "private:factory/scalc"
                     ext = {"ods": ".ods", "xls": ".xls"}.get(template, ".xlsx")
-                elif template in ("presentation", "slides"):
-                    url, ext = "private:factory/simpress", ".pptx"
+                elif template in ("presentation", "slides", "odp", "ppt"):
+                    url, ext = "private:factory/simpress", {"odp": ".odp", "ppt": ".ppt"}.get(template, ".pptx")
                 elif template == "text":
                     ext = ".txt"
                 elif template == "odt":
@@ -440,7 +552,8 @@ class Editor:
                     ext = ".doc"
                 elif template not in ("blank", "minutes"):
                     raise ValueError("Unknown template")
-            snapshot_ms = int((time.monotonic() - opened) * 1000)
+            peer_start = time.monotonic()
+            snapshot_ms = int((peer_start - opened) * 1000)
             parent = int(req["host"])
             system = uno.getConstantByName("com.sun.star.lang.SystemDependent.SYSTEM_WIN32")
             peer = uno.invoke(self.toolkit, "createSystemChild",
@@ -460,10 +573,11 @@ class Editor:
                 options += (prop("FilterName", template_filter), prop("AsTemplate", True))
             elif ext == ".txt" and req.get("path"):
                 options += (prop("FilterName", FORMATS[ext]), prop("FilterOptions", "UTF8"),)
-            elif ext in (".xls", ".ods", ".odt", ".rtf", ".doc") and req.get("path"):
+            elif ext in (".xls", ".ods", ".odt", ".rtf", ".doc", ".odp", ".ppt") and req.get("path"):
                 options += (prop("FilterName", FORMATS[ext]),)
             load_start = time.monotonic()
             doc = frame.loadComponentFromURL(url, "_self", 0, options)
+            prepare_start = time.monotonic()
             if doc is None or doc.CurrentController.Frame != frame:
                 raise RuntimeError("embed")
             hwnd = int(peer.getWindowHandle(uno.ByteSequence(b""), system))
@@ -518,8 +632,12 @@ class Editor:
             doc.addModifyListener(events)
             doc.CurrentController.addKeyHandler(events)
             self.tabs[tab] = (doc, frame, events, ext, folder, hwnd)
+            completed = time.monotonic()
             return {"hwnd": hwnd, "tracking_changes": ext in WRITER_PACKAGE_FORMATS and bool(doc.RecordChanges),
-                    "snapshot_ms": snapshot_ms, "model_ms": int((time.monotonic() - load_start) * 1000),
+                    "snapshot_ms": snapshot_ms, "model_ms": int((completed - load_start) * 1000),
+                    "peer_ms": int((load_start - peer_start) * 1000),
+                    "load_ms": int((prepare_start - load_start) * 1000),
+                    "prepare_ms": int((completed - prepare_start) * 1000),
                     "uno_connect_ms": self.connection_ms, "import_ms": IMPORT_MS}
         except Exception:
             try:
@@ -596,6 +714,18 @@ class Editor:
                 if req["action"] == "cell_prepare":
                     return prepare_cell(doc, events)
                 return edit_cell(doc, events, req)
+            if req["action"].startswith("slide_") and ext in PRESENTATION_FORMATS:
+                if req["action"] == "slide_prepare":
+                    result = prepare_slide_text(doc, events)
+                    if ENABLED:
+                        selection = doc.CurrentSelection
+                        count = selection.Count if hasattr(selection, "getByIndex") else int(selection is not None)
+                        obj = selection.getByIndex(0) if count == 1 and hasattr(selection, "getByIndex") else selection
+                        kind = obj.getShapeType() if hasattr(obj, "getShapeType") else "other"
+                        trace("slide-prepare", tab=tab, selection_count=count, kind=kind, state=result["state"])
+                    return result
+                return edit_slide_text(doc, events, req,
+                                       self.service("com.sun.star.frame.DispatchHelper"), self.toolkit)
             result = edit_arabic(doc, events, req)
             trace("arabic-" + req["action"], tab=tab, state=result["state"])
             return result
@@ -633,11 +763,37 @@ class Editor:
                 return {"sheet": selected.Spreadsheet.Name, "column": area.StartColumn, "row": area.StartRow,
                         "endColumn": area.EndColumn, "endRow": area.EndRow}
             return {"column": -1, "row": -1, "endColumn": -1, "endRow": -1}
-        elif cmd in ("writer_format_state", "writer_format", "calc_format_state", "calc_format"):
+        elif cmd == "writer_web_state" and ENABLED and ext in {".docx", ".odt"}:
+            self.toolkit.reschedule()
+            self.toolkit.waitUntilAllIdlesDispatched()
+            cursor = doc.Text.createTextCursor()
+            cursor.gotoEnd(False)
+            cursor.gotoStartOfParagraph(True)
+            text = cursor.String
+            cursor.collapseToEnd()
+            cursor.goLeft(1, False)
+            cursor.goLeft(1, True)
+            return {"space": text.endswith(" "), "linked": cursor.HyperLinkURL in {
+                "http://www.iegy.net", "http://www.iegy.net/", "https://www.iegy.net", "https://www.iegy.net/"}}
+        elif cmd == "slide_pages" and ENABLED and ext in PRESENTATION_FORMATS:
+            self.toolkit.reschedule()
+            self.toolkit.waitUntilAllIdlesDispatched()
+            notes = [notes_shape(page) for page in doc.DrawPages]
+            return {"texts": ["\n".join(shape.String for shape in page if hasattr(shape, "getString"))
+                              for page in doc.DrawPages],
+                    "notes": [shape.String if shape is not None else None for shape in notes],
+                    "empty_notes": [shape.IsEmptyPresentationObject if shape is not None else None for shape in notes]}
+        elif cmd == "slide_show_running" and ENABLED and ext in PRESENTATION_FORMATS:
+            self.toolkit.reschedule()
+            return {"running": doc.Presentation.isRunning()}
+        elif cmd in ("writer_format_state", "writer_format", "calc_format_state", "calc_format",
+                     "slide_format_state", "slide_format"):
             if cmd.startswith("calc_") and ext in (".xls", ".ods", ".xlsx"):
                 commands = CALC_FORMAT_COMMANDS
             elif cmd.startswith("writer_") and ext in WRITER_FORMATS:
                 commands = WRITER_FORMAT_COMMANDS
+            elif cmd.startswith("slide_") and ext in PRESENTATION_FORMATS:
+                commands = SLIDE_FORMAT_COMMANDS
             else:
                 raise ValueError("Formatting command does not match the active document")
             if doc.isReadonly():
@@ -652,6 +808,19 @@ class Editor:
                     source = selected_data(doc, ext)
                     result["states"]["column_chart"] = {"enabled": source is not None, "checked": None}
                     result["states"]["sum_pivot"] = {"enabled": ext != ".xls" and pivot_source(doc, source), "checked": None}
+                elif cmd == "slide_format_state":
+                    if ENABLED:
+                        trace("slide-menu", tab=tab, pages=doc.DrawPages.Count,
+                              page=getattr(doc.CurrentController.CurrentPage, "Number", None),
+                              duplicate=result["states"]["duplicate_slide"]["enabled"],
+                              redo=result["states"]["redo"]["enabled"],
+                              layout=result["states"]["slide_title_layout"]["enabled"],
+                              normal=result["states"]["normal_slides"]["checked"])
+                    normal = result["states"]["normal_slides"]["checked"] is True
+                    result["states"]["slide_picture"] = {
+                        "enabled": ext != ".ppt" and normal, "checked": None}
+                    notes = notes_shape(doc.CurrentController.CurrentPage) if normal else None
+                    result["states"]["slide_add_notes"] = {"enabled": notes is not None and not notes.String, "checked": None}
                 return result
             if cmd == "calc_format" and req["action"] == "column_chart":
                 return insert_column_chart(doc, selected_data(doc, ext), req["undo_label"])
@@ -667,6 +836,18 @@ class Editor:
             if ext not in WRITER_PACKAGE_FORMATS:
                 raise ValueError("Expected a Writer format with embedded picture support")
             return writer_picture(doc, req, self.service("com.sun.star.graphic.GraphicProvider"))
+        elif cmd == "slide_picture":
+            if ext not in (".pptx", ".odp") or doc.isReadonly():
+                raise ValueError("Expected an editable presentation")
+            transformer = self.service("com.sun.star.util.URLTransformer")
+            if writer_command_state(frame, transformer, SLIDE_FORMAT_COMMANDS["normal_slides"])["checked"] is not True:
+                raise ValueError("Select a slide in normal view")
+            return slide_picture(doc, req, self.service("com.sun.star.graphic.GraphicProvider"))
+        elif cmd == "slide_add_notes":
+            if ext not in PRESENTATION_FORMATS or doc.isReadonly():
+                raise ValueError("Expected an editable presentation")
+            return add_notes(doc, req["text"], req["undo_label"],
+                             self.service("com.sun.star.frame.DispatchHelper"), self.toolkit)
         elif cmd == "writer_contents_update":
             if ext not in WRITER_PACKAGE_FORMATS:
                 raise ValueError("Expected a Writer format with table of contents support")
@@ -688,7 +869,7 @@ class Editor:
             generation = events.generation
             if generation == req.get("generation"):
                 return {"changed": False}
-            recovery_ext = ".xlsx" if ext == ".xls" else ext
+            recovery_ext = {".xls": ".xlsx", ".ppt": ".pptx"}.get(ext, ext)
             target = folder / ("recovery" + recovery_ext)
             target.unlink(missing_ok=True)
             options = (prop("FilterName", FORMATS[recovery_ext]), prop("Overwrite", False))
@@ -726,7 +907,12 @@ class Editor:
             finally:
                 preserve_dirty_state(was_dirty)
         elif cmd == "export_pdf":
-            pdf_filter = {".xls": "calc_pdf_Export", ".ods": "calc_pdf_Export", ".xlsx": "calc_pdf_Export", ".pptx": "impress_pdf_Export"}.get(ext, "writer_pdf_Export")
+            if ext in PRESENTATION_FORMATS:
+                pdf_filter = "impress_pdf_Export"
+            elif ext in (".xls", ".ods", ".xlsx"):
+                pdf_filter = "calc_pdf_Export"
+            else:
+                pdf_filter = "writer_pdf_Export"
             self.toolkit.reschedule()
             self.toolkit.waitUntilAllIdlesDispatched()
             was_dirty = events.generation != events.saved or doc.isModified()
@@ -737,7 +923,8 @@ class Editor:
             # Let native keystrokes already delivered to the frame reach the model.
             self.toolkit.reschedule()
             self.toolkit.waitUntilAllIdlesDispatched()
-            save_ext = ".xlsx" if cmd == "save_copy" and ext == ".xls" and Path(req["path"]).suffix.lower() == ".xlsx" else ext
+            rich_copy = {".xls": ".xlsx", ".ppt": ".pptx"}.get(ext)
+            save_ext = rich_copy if cmd == "save_copy" and Path(req["path"]).suffix.lower() == rich_copy else ext
             options = (prop("FilterName", FORMATS[save_ext]), prop("Overwrite", False))
             if ext == ".txt":
                 options += (prop("FilterOptions", "UTF8"),)
@@ -832,16 +1019,16 @@ class Editor:
         return {}
 
 
-def main():
-    contain_process_tree()
-    program, session = map(Path, sys.argv[1:])
+def main(program, session, requests, started_office, startup_error):
     editor = None
-    for line in sys.stdin.buffer:
-        req = json.loads(line)
+    for index, req in enumerate(requests):
         try:
             fresh = editor is None
             if fresh:
-                editor = Editor(program, session, req.get("shared_pipe"), req.get("ui_language", "en-US"))
+                if index == 0 and startup_error is not None:
+                    raise startup_error
+                editor = Editor(program, session, req.get("shared_pipe"), req.get("ui_language", "en-US"),
+                                started_office if index == 0 else None)
             info = editor.dispatch(req)
             if req["cmd"] == "open" and not fresh:
                 info.update(uno_connect_ms=0, import_ms=0)
@@ -864,7 +1051,7 @@ def main():
             pass
 
 
-IMPORT_MS = int((time.monotonic() - IMPORT_START) * 1000)
+IMPORT_MS = int((time.monotonic() - IMPORT_START - bootstrap_seconds) * 1000)
 
 if __name__ == "__main__":
-    main()
+    main(*startup)

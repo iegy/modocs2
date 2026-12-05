@@ -13,7 +13,11 @@ internal sealed partial class Shell
 
     static string RecoveryExtension(DocumentTab tab) {
         if(tab.ImageView!=null) return ".png";
-        return tab.Extension==".xls" ? ".xlsx" : tab.Extension;
+        switch (tab.Extension) {
+            case ".xls": return ".xlsx";
+            case ".ppt": return ".pptx";
+            default: return tab.Extension;
+        }
     }
 
     static string RecoveryPath(DocumentTab tab) {
@@ -83,7 +87,8 @@ internal sealed partial class Shell
         using (var source = new OpenFileDialog { InitialDirectory = recoveryRoot, Filter = L("Recovery copies")+"|*.recovery" }) {
             if (source.ShowDialog(this) != DialogResult.OK) return;
             string ext = Path.GetExtension(Path.GetFileNameWithoutExtension(source.FileName));
-            if (!WriterFormat(ext) && !CalcFormat(ext) && !new[] { ".pptx", ".txt", ".png" }.Contains(ext)) return;
+            if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) &&
+                !new[] { ".txt", ".png" }.Contains(ext)) return;
             using (var output = new SaveFileDialog { Title = L("Restore to a new file"), Filter = "*" + ext + "|*" + ext, DefaultExt = ext.Substring(1) }) {
                 if (output.ShowDialog(this) != DialogResult.OK) return;
                 string selected = source.FileName, dest = output.FileName;

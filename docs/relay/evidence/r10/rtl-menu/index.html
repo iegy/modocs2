@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>معاينة ترتيب قوائم MoDocs</title>
+<style>
+:root{font:14px/1.55 "Segoe UI","Noto Sans Arabic",Tahoma,sans-serif;color:#182c43;background:#edf2f8;--line:#dce5f0;--accent:#1765ad}
+*{box-sizing:border-box}
+body{margin:0;padding:27px 18px}
+main{max-width:680px;margin:auto}
+.heading{margin:0 0 12px;font-size:18px;font-weight:700}
+.window{overflow:hidden;border:1px solid #bdcde0;border-radius:16px;box-shadow:0 12px 36px #25456b19;background:#fff}
+header,.commands,.tabs,.status{display:flex;align-items:center}
+header{height:44px;gap:9px;padding:0 15px;background:#f6f9fd;border-bottom:1px solid var(--line)}
+header img{width:23px;height:23px}
+header strong{direction:ltr;font-size:15px}
+header .title{margin-inline-start:auto;color:#526780;font-size:12px}
+.commands{min-height:55px;padding:7px 13px;gap:8px;border-bottom:1px solid var(--line);position:relative;z-index:2}
+.group{display:flex;gap:4px}
+.group.fixed{padding-inline-end:9px;border-inline-end:1px solid var(--line)}
+.command,summary,.close,.tab-select{display:flex;align-items:center;gap:5px;min-height:35px;padding:5px 9px;border:1px solid transparent;border-radius:7px;font:inherit;color:inherit;background:transparent;white-space:nowrap}
+details>summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover,.tab-select:hover,.close:hover{background:#e8f0fa}
+.primary{border-color:#c3dcf4;color:#104f8c;background:#e9f3ff;font-weight:700}
+.caret{color:#54708b;font-size:10px}
+details{position:relative}
+.more{margin-inline-start:auto}
+.menu{position:absolute;inset-inline-end:0;top:calc(100% + 5px);min-width:162px;padding:5px;border:1px solid #cfdded;border-radius:10px;background:#fff;box-shadow:0 8px 26px #24446928;z-index:4}
+.tools .menu{inset-inline-start:0;inset-inline-end:auto;min-width:135px}
+.row{display:block;padding:5px 11px;border-radius:5px;color:#273e58}
+.row+.row:last-child{border-top:1px solid var(--line)}
+.tabs{gap:5px;padding:6px 12px 0;background:#f1f5fa;border-bottom:1px solid #cfdded;min-height:39px}
+.tab{display:flex;align-items:center;min-width:0;border:1px solid #d7e2ef;border-bottom:0;border-radius:8px 8px 0 0;background:#f0f4fa}
+.tab.current{background:#fff;border-top:2px solid var(--accent);margin-bottom:-1px;border-bottom:1px solid white}
+.tab-select{min-width:0;min-height:31px;padding:2px 7px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.close{width:24px;min-width:24px;min-height:24px;margin:0 0 0 4px;padding:0;justify-content:center;color:#47617d;font-size:17px;cursor:pointer}
+.file-icon{font-size:9px;line-height:16px;padding-inline:3px;border-radius:4px;background:var(--tone);color:white}
+.editor{display:grid;grid-template-columns:86px 1fr;min-height:300px;background:#eaf0f7}
+.thumbnails{padding:12px 8px;border-inline-end:1px solid #d6e3f0;background:#f5f8fc;color:#4e667f;font-size:12px}
+.thumbnail{aspect-ratio:16/10;border:2px solid #3579b8;border-radius:4px;background:#fff;margin:8px 0;padding:5px}
+.thumbnail span{display:block;width:65%;height:3px;margin:13px auto 0;background:#b1c6dc;border-radius:3px}
+.canvas{display:grid;place-items:center;padding:20px}
+.slide{width:min(100%,400px);aspect-ratio:16/9;display:grid;align-content:center;text-align:center;padding:10px;background:white;border:1px solid #d2dfed;box-shadow:0 5px 17px #35567518}
+.slide strong{font-size:clamp(16px,4vw,26px);color:#173b61}
+.slide span{color:#637893;font-size:12px}
+.status{height:35px;padding:0 14px;background:#f9fbfe;border-top:1px solid var(--line);color:#516b86;font-size:12px}
+.status span+span{margin-inline-start:auto}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media(max-width:530px){
+ body{padding:15px 8px}.commands{gap:3px;padding-inline:5px}.group{gap:1px}.group.fixed{padding-inline-end:2px}
+ .command,summary{padding-inline:4px;font-size:12px}.tabs{gap:3px;padding-inline:4px}.tab-select{font-size:11px;padding-inline:4px}
+ .file-icon{display:none}.editor{grid-template-columns:67px 1fr}.canvas{padding:13px}
+}
+</style>
+</head>
+<body>
+<main>
+<h1 class="heading">معاينة ترتيب القوائم بالعربي</h1>
+<section class="window" aria-label="معاينة نافذة MoDocs الضيقة">
+<header><img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAD20lEQVRYhcWXXWxTZRjHf6c9bRltxzboANnY2IaixkQ+YiJ6o1FjtsUtRglmyJLGKwhc4J0XRL0wxoslpglcGIwhUXQhEmSLxsjFkiF44UeGG7MOzYzLGGXBrWxspT2PF+1pz3eb4eJz95ycnN//ed7/+7zvgf85FOuD1r0n64GjmuQ6QLYjEhYERAMERDDmIgJoIGLL8+/JAmhJERnMSiAxM/L2TVcB25488aqicEpEizrBVgC35mnIxadGPjhrE1CAfyGiKasE13NBYZ8uQtHbLsjEKlZuybV5LZBpu/FzIqUWGnDUDf7M3hZamutKMCh8DEMujE5O8/3QhDPcLrzalwkcAY6rAJqW60Sxw5sba0i814Vis6o9Tt/8jciWMN9++pO9cgq5uQudwHFf3gnS6tT2DXXhiuAAosCml7fS/vpuc+VSqFysSyJtAHkBIhHHNUerjF6InAgbuhtpP7jbo/JiHi0KcDdc5bHOHyyKqO9upv3AHpfKDTmQN6Gn2yuLztomdkZiaAXhWryVwdNXyuwMXYDXVqswVMVHUzBSehCi/LY0eMBln5e+N3v7blkR2azG3PxyMfeC6921ecA6ZADGkrd4dt9nvPX+EMuZnCP8RmqBniNf0X6wn5xWUO4JNwhwhRdU3p5bQgQGvpsgfmyQ1OyiCf7L2AyvHTrPtd9nSd/JkM3qS+cBN3bAfbyaTdi2rZar4yn2HzrP1fEUAOe+SfLGm1+zePceDZuj5rZ4wvMi1fx7LrPdImD/S4+wtkrlnb5h4scGefqJBi4OT7IpFubDd5/nk/4R/p5OO3rAChdzBzwOFkt0PtfGx30dVEdDXByeZOejGzlzoouHt6+3G8MTbpoDXqeaPR7bEePzk10MXf6LrhceJBDwOb7nCRfDErjD8wI210eoWqPSaFjjWN1aXunYYcJtbVjHAxsjBFR9d7vDTZPQ6zwHaGmq4YeBXpcqS3G4dxeHe3cZ18Adbp6E3vMa4M/leaYzi1amLR6qqmG9uqbA94JbPOA8tUofrvGHIOgNV1CI+gKGJx5wowfKzWuAWjVErRoq2wFjeMH17upuSTvBc1nnsVtJ3MvmvOEi8xjmwHXbHU6Ea8kpRsenVgQ/d+GyFxyQ6xh2wQDI49Y73MLiEt09fRWcauXc7pTLhWIHshJIIJL2vsP9d3ARbW456EsUBeR/l3JxEKn0jn8fcEG0eDp55haAX1+39MylserYU6Mo2ouIhFarckTrmZ08+6XO9RvNk05dGgtv2XNKyfmX8rdWLYpI8D7hd1DkV0Q+ygT9B/75o//HFW6s1Yl/AWGEuEmN5AKrAAAAAElFTkSuQmCC"><strong>MoDocs</strong><span class="title" id="window-title">عرض تقديمي</span></header>
+<nav class="commands" aria-label="أوامر المستند">
+  <div class="group fixed" aria-label="أوامر محفوظة الموضع">
+    <span class="command primary">جديد</span><span class="command">فتح</span><span class="command">حفظ</span>
+  </div>
+  <details class="tools">
+    <summary><span id="tool-label">أدوات الشرائح</span> <span class="caret" aria-hidden="true">▾</span></summary>
+    <div class="menu" id="tool-menu">
+      <span class="row">إدراج شريحة</span><span class="row">تخطيط الشريحة</span><span class="row">عرض الشرائح</span>
+    </div>
+  </details>
+  <details class="more" open>
+    <summary>المزيد <span class="caret" aria-hidden="true">▾</span></summary>
+    <div class="menu"><span class="row">حفظ نسخة…</span><span class="row">تصدير إلى PDF…</span>
+    <span class="row">معاينة الطباعة…</span><span class="row">طباعة…</span><span class="row">الإعدادات</span></div>
+  </details>
+</nav>
+<div class="tabs" role="tablist" aria-label="التبويبات المفتوحة">
+  <div class="tab current" data-title="عرض تقديمي" data-type="slides"><button class="tab-select" type="button" role="tab" aria-selected="true"><span class="file-icon" style="--tone:#ac5139">P</span> عرض تقديمي</button><button class="close" type="button" title="إغلاق تبويب عرض تقديمي" aria-label="إغلاق تبويب عرض تقديمي">×</button></div>
+  <div class="tab" data-title="جدول الميزانية" data-type="sheets"><button class="tab-select" type="button" role="tab" aria-selected="false"><span class="file-icon" style="--tone:#287852">X</span> جدول الميزانية</button><button class="close" type="button" title="إغلاق تبويب جدول الميزانية" aria-label="إغلاق تبويب جدول الميزانية">×</button></div>
+  <div class="tab" data-title="محضر اجتماع" data-type="writer"><button class="tab-select" type="button" role="tab" aria-selected="false"><span class="file-icon" style="--tone:#346cae">W</span> محضر اجتماع</button><button class="close" type="button" title="إغلاق تبويب محضر اجتماع" aria-label="إغلاق تبويب محضر اجتماع">×</button></div>
+</div>
+<div class="editor">
+ <aside class="thumbnails"><span id="pane-name">الشرائح</span><div class="thumbnail"><span></span></div></aside>
+ <div class="canvas"><div class="slide"><strong id="page-title">عرض تقديمي</strong><span id="page-subtitle">الشريحة الأولى</span></div></div>
+</div>
+<div class="status"><span id="position">الشريحة ١ من ١</span><span>العربية</span></div>
+</section>
+</main>
+<script>
+const groups = {
+  slides: ["أدوات الشرائح", "الشرائح", "الشريحة الأولى", "الشريحة ١ من ١", "إدراج شريحة", "تخطيط الشريحة", "عرض الشرائح"],
+  sheets: ["أدوات الورقة", "الأوراق", "الورقة الأولى", "الخلية A1", "تنسيق الخلايا", "فرز وتصفية", "إدراج مخطط"],
+  writer: ["أدوات النص", "الصفحات", "الصفحة الأولى", "الصفحة ١ من ١", "تنسيق النص", "تخطيط الصفحة", "بحث واستبدال"]
+};
+const tabs = document.querySelector(".tabs");
+function select(tab) {
+  for (const item of tabs.children) {
+    item.classList.toggle("current", item === tab);
+    item.querySelector(".tab-select").setAttribute("aria-selected", String(item === tab));
+  }
+  const group = tab ? groups[tab.dataset.type] : ["أدوات المستند", "", "", ""];
+  document.getElementById("window-title").textContent = document.getElementById("page-title").textContent =
+    tab ? tab.dataset.title : "مساحة المستندات";
+  for (const [index, id] of ["tool-label","pane-name","page-subtitle","position"].entries())
+    document.getElementById(id).textContent = group[index];
+  document.getElementById("tool-menu").replaceChildren(...group.slice(4).map(text => {
+    const row = document.createElement("span");
+    row.className = "row";
+    row.textContent = text;
+    return row;
+  }));
+}
+tabs.addEventListener("click", event => {
+  const tab = event.target.closest(".tab");
+  if (!tab) return;
+  if (event.target.closest(".close")) {
+    const next = tab.nextElementSibling || tab.previousElementSibling;
+    const active = tab.classList.contains("current");
+    tab.remove();
+    if (active) select(next);
+  } else if (event.target.closest(".tab-select")) select(tab);
+});
+for (const menu of document.querySelectorAll("details"))
+  menu.addEventListener("toggle", () => {
+    if (menu.open)
+      for (const other of document.querySelectorAll("details[open]"))
+        if (other !== menu) other.open = false;
+  });
+</script>
+</body>
+</html>

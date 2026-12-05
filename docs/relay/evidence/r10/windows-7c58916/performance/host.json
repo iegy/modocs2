@@ -1,0 +1,16 @@
+{
+  "mode": "constrained",
+  "os": "Microsoft Windows Server 2025 Datacenter",
+  "build": "26100",
+  "visibleKiB": 16771836,
+  "availableKiB": 13683332,
+  "applicationJobLimitMiB": 900,
+  "cpu": [
+    {
+      "Name": "AMD EPYC 7763 64-Core Processor                ",
+      "NumberOfCores": 2,
+      "NumberOfLogicalProcessors": 4
+    }
+  ],
+  "exeSHA256": "8D664E09785C9F1CBC6B09AE0750B3DF4325E035233FF603F3201226152E3DA8"
+}

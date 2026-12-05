@@ -16,10 +16,11 @@ sys.path[:0] = [str(ROOT / "src/windows/shell"), str(ROOT / "src/foundation")]
 from session_files import save_copy, snapshot
 from binary_sheet import (FilterButtons, SharedFormulas, check_conditional_rule, check_tokens,
                           conditional_region, filter_name, local_sheet_references, read_chart)
+from binary_slides import check_contents, check_directory
 from calc_pivot import definitions, load_captions, save_captions
 from delimited import copy_display_values, import_rows, read_rows
 from office_input import ActiveContentError, ExternalLinkError, check_package
-from writer_input import check_doc_associations, doc_table_descriptor
+from writer_input import check_doc_associations, check_odf, doc_table_descriptor
 from zipfile import ZipFile
 
 
@@ -114,10 +115,62 @@ class ShellFilesTest(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
         self.assertFalse(copy.exists())
 
-    def test_odt_external_reference_is_rejected(self):
-        source = self.make_odt(content='<text:a xlink:href="https://example.invalid/file">Link</text:a>')
-        with self.assertRaises(ExternalLinkError):
-            snapshot(source, self.session)
+    def test_odt_passive_web_link_and_active_references(self):
+        link = '<text:p><text:a xlink:href="https://www.iegy.net/">Link</text:a></text:p>'
+        source = self.make_odt(content=link)
+        self.assertEqual(source.read_bytes(), snapshot(source, self.session).read_bytes())
+        for content in (link.replace("https:", "file:"), link.replace("text:a", "text:section-source"),
+                        link.replace("xlink:href", 'xlink:actuate="onLoad" xlink:href')):
+            with self.subTest(content=content), self.assertRaises(ExternalLinkError):
+                check_odf(self.make_odt(content=content))
+
+    def test_ooxml_web_links_only_from_writer_text(self):
+        office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        text = f'<w:hyperlink xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{office}" r:id="web"/>'
+        rel = f'<Relationship Id="web" Type="{office}/hyperlink" TargetMode="External" Target="http://www.iegy.net"/>'
+        for ext, part, ref, relationship, allowed in (
+                ("docx", "word/document.xml", text, rel, True),
+                ("docx", "word/document.xml", text.replace("w:hyperlink", "w:object"), rel, False),
+                ("docx", "word/document.xml", text, rel.replace("/hyperlink", "/image"), False),
+                ("docx", "word/document.xml", text, rel.replace("http://www.iegy.net", "file:///local"), False),
+                ("xlsx", "xl/workbook.xml", "", rel, False),
+                ("pptx", "ppt/presentation.xml", "", rel, False)):
+            with self.subTest(ext=ext, ref=ref, relationship=relationship):
+                target = self.directory / ("check." + ext)
+                source = {"docx": "writer", "xlsx": "calc", "pptx": "impress"}[ext]
+                rels = str(Path(part).parent / "_rels" / (Path(part).name + ".rels"))
+                with ZipFile(ROOT / "tests/fixtures/windows-engine" / (source + "." + ext)) as base, ZipFile(target, "w") as out:
+                    for name in base.namelist():
+                        data = base.read(name)
+                        if name == part and ref:
+                            pos = data.rindex(b"</w:body>")
+                            data = data[:pos] + ref.encode() + data[pos:]
+                        if name == rels:
+                            data = data.replace(b"</Relationships>", relationship.encode() + b"</Relationships>")
+                        out.writestr(name, data)
+                    if rels not in base.namelist():
+                        out.writestr(rels, '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+relationship+'</Relationships>')
+                if allowed:
+                    check_package(target)
+                else:
+                    with self.assertRaises(ExternalLinkError):
+                        check_package(target)
+
+    def test_spreadsheet_and_slide_odf_links_remain_restricted(self):
+        for fixture in ("docs/relay/evidence/r09/linux-ods/budget.ods", "tests/fixtures/windows-slides/impress.odp"):
+            with self.subTest(fixture=fixture):
+                source = ROOT / fixture
+                check_odf(source)
+                target = self.directory / source.name
+                with ZipFile(source) as base, ZipFile(target, "w") as out:
+                    for part in base.infolist():
+                        data = base.read(part)
+                        if part.filename == "content.xml":
+                            self.assertIn(b"</text:p>", data)
+                            data = data.replace(b"</text:p>", b'<text:a xlink:type="simple" xlink:href="https://www.iegy.net/">www.iegy.net</text:a></text:p>', 1)
+                        out.writestr(part, data)
+                with self.assertRaises(ExternalLinkError):
+                    check_odf(target)
 
     def test_odt_rejects_script_storage_and_ambiguous_members(self):
         for name, expected in (("Basic/Standard/script.xml", ActiveContentError), ("../content.xml", ValueError)):
@@ -348,6 +401,54 @@ class ShellFilesTest(unittest.TestCase):
                 shutil.copyfile(source, mislabeled)
                 with tempfile.TemporaryDirectory(dir=self.directory) as folder, self.assertRaises(ValueError):
                     snapshot(mislabeled, Path(folder))
+
+    def test_presentation_snapshots_require_matching_document_and_template_types(self):
+        fixtures = ROOT / "tests/fixtures/windows-slides"
+        for suffix in (".odp", ".otp", ".potx"):
+            with self.subTest(suffix=suffix):
+                source = fixtures / ("impress" + suffix)
+                self.assertEqual(snapshot(source, self.session).read_bytes(), source.read_bytes())
+        for document, template in ((".odp", ".otp"), (".pptx", ".potx")):
+            with self.subTest(document=document):
+                target = self.directory / ("wrong" + document)
+                with self.assertRaises(ValueError):
+                    save_copy(target, document, lambda staged: shutil.copyfile(fixtures / ("impress" + template), staged))
+                self.assertFalse(target.exists())
+
+    def test_binary_presentation_rejects_active_records_and_bad_persist_pointers(self):
+        def record(kind, body=b"", options=0):
+            return pack("<HHI", options, kind, len(body)) + body
+
+        check_contents(record(0x03EE, record(0x0FA0, "نص".encode("utf-16-le")), 15))
+        for kind in (1023, 4044, 4046, 4055, 4078, 4082, 4113, 12052):
+            with self.subTest(kind=kind), self.assertRaises(ActiveContentError):
+                check_contents(record(0x03EE, record(kind), 15))
+        with self.assertRaises(ActiveContentError):
+            check_contents(record(0xF00B, pack("<HI", 0xC105, 0), 0x13))
+        self.assertEqual(check_directory(pack("<III", 0x200001, 0, 128), {0, 128}), 2)
+        with self.assertRaises(ValueError):
+            check_directory(pack("<III", 0x200001, 0, 129), {0, 128})
+
+    def test_ooxml_slide_preflight_checks_actions_and_signatures(self):
+        fixture = ROOT / "tests/fixtures/windows-engine/impress.pptx"
+        for suffix, part in [
+                ("program", '<slide action="ppaction://program"/>'),
+                ("script", '<slide action="ppaction://macro"/>'),
+                ("declaration", '<!DOCTYPE slide><slide/>')]:
+            with self.subTest(suffix=suffix):
+                target = self.directory / (suffix + ".pptx")
+                with ZipFile(fixture) as original, ZipFile(target, "w") as deck:
+                    for name in original.namelist():
+                        data = part if name == "ppt/slides/slide1.xml" else original.read(name)
+                        deck.writestr(name, data)
+                with self.assertRaises(ActiveContentError):
+                    check_package(target)
+        signed = self.directory / "signed.pptx"
+        shutil.copyfile(fixture, signed)
+        with ZipFile(signed, "a") as deck:
+            deck.writestr("_xmlsignatures/sig1.xml", "<Signature/>")
+        with self.assertRaises(ActiveContentError):
+            check_package(signed)
 
     def test_active_content_declaration_is_refused_without_modifying_source(self):
         source = self.directory / "declared.docx"

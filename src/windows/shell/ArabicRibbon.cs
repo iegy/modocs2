@@ -40,53 +40,81 @@ internal sealed partial class Shell
             arabicMenu.DropDownItems.Add(item);
         }
     }
+    internal string ArabicCommandState {get; private set;}
     internal async Task<bool> ArabicEdit(string action,string character) {
         var tab=Current;
+        ArabicCommandState="unavailable";
         if(tab==null || tab.Busy || tab.ReadOnly || tab.Editor == null || tab.Editor.IsDisconnected) return false;
         bool success=await RunArabicEdit(tab,action,character);
         await FocusTab(tab);
         return success;
     }
-    bool SelectCellText(string address,string value,bool insert,out int start,out int end)
+    bool SelectArabicText(string address,string value,bool insert,bool slide,out int start,out int end)
     {
         start=end=0;
-        using(var box=Dialog(L("Cell text")+" · "+address)) {
-            box.Name="ArabicCellText";
+        using(var box=Dialog(L(slide ? "Slide text" : "Cell text")+(address.Length==0 ? "" : " · "+address))) {
+            box.Name=slide ? "ArabicSlideText" : "ArabicCellText";
             var layout=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=3};
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             string hint=insert ? L("Place the caret at the insertion point.") : L("Select text containing diacritics.");
-            var text=new RichTextBox {Name="cellText",AccessibleName=hint,ReadOnly=true,Dock=DockStyle.Fill,
-                DetectUrls=false,HideSelection=false,Text=value};
+            // RichEdit may inject directional formatting when its RTL handle is created.
+            // The picker only selects UTF-16 offsets. Use the plain Unicode edit control.
+            string display=value.Replace("\r\n","\n").Replace('\r','\n').Replace("\n","\r\n");
+            var text=new TextBox {Name=slide ? "slideText" : "cellText",AccessibleName=hint,ReadOnly=true,Dock=DockStyle.Fill,
+                Multiline=true,ScrollBars=ScrollBars.Vertical,HideSelection=false,Text=display};
             var actions=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill};
             var apply=HomeButton(insert ? L("Insert") : L("Preview"),false);
-            apply.Name="apply";apply.DialogResult=DialogResult.OK;
+            apply.Name="apply";
             var cancel=HomeButton(L("Cancel"),false);
             cancel.DialogResult=DialogResult.Cancel;
-            text.SelectionChanged+=delegate {apply.Enabled=insert ? text.SelectionLength==0 : text.SelectionLength>0;};
-            apply.Enabled=insert;
+            int selectedStart=0,selectedEnd=0;
+            apply.Click+=delegate {
+                if(text.Text!=display) {ArabicCommandState="picker text changed";box.DialogResult=DialogResult.Cancel;return;}
+                int offset=text.SelectionStart,length=text.SelectionLength;
+                if(insert ? length!=0 : length==0) {text.Focus();return;}
+                selectedStart=ArabicSourceOffset(value,offset);
+                selectedEnd=ArabicSourceOffset(value,offset+length);
+                box.DialogResult=DialogResult.OK;
+            };
             actions.Controls.AddRange(new Control[]{cancel,apply});
             layout.Controls.Add(new Label {AutoSize=true,Text=hint});layout.Controls.Add(text);layout.Controls.Add(actions);
             box.Controls.Add(layout);box.AcceptButton=box.CancelButton=cancel;
-            box.Shown+=delegate {text.Focus();text.Select(value.Length,0);};
-            if(text.Text!=value || box.ShowDialog(this)!=DialogResult.OK) return false;
-            start=text.SelectionStart;end=start+text.SelectionLength;
+            box.Shown+=delegate {text.Focus();text.Select(display.Length,0);};
+            if(text.Text!=display) {ArabicCommandState="picker text mismatch";return false;}
+            ArabicCommandState="picker opened";
+            if(box.ShowDialog(this)!=DialogResult.OK) {ArabicCommandState="picker cancelled";return false;}
+            start=selectedStart;end=selectedEnd;
             return true;
         }
+    }
+
+    static int ArabicSourceOffset(string value,int displayOffset) {
+        int source=0,display=0;
+        while(source<value.Length && display<displayOffset) {
+            char unit=value[source++];
+            if(unit=='\r' || unit=='\n') {
+                if(unit=='\r' && source<value.Length && value[source]=='\n') source++;
+                display+=2;
+            } else display++;
+        }
+        return source;
     }
 
     async Task<bool> RunArabicEdit(DocumentTab tab,string action,string character) {
         tab.Busy=true; RefreshUI();
         string feedback=null;
         try {
-            bool cell=CalcDocument(tab) && (action=="insert" || action=="clear");
+            bool scoped=action=="insert" || action=="clear";
+            string scope=scoped && CalcDocument(tab) ? "cell_" : scoped && PresentationDocument(tab) ? "slide_" : "";
             var result=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,
-                action=cell ? "cell_prepare" : action=="clear" ? "preview" : action,character});
-            if(cell && (string)result["state"]=="cell") {
+                action=scope.Length!=0 ? scope+"prepare" : action=="clear" ? "preview" : action,character});
+            ArabicCommandState=scope+"prepare: "+(string)result["state"];
+            if(scope.Length!=0 && ((string)result["state"]=="cell" || (string)result["state"]=="text")) {
                 int start,end;
-                if(!SelectCellText((string)result["address"],(string)result["text"],action=="insert",out start,out end)) return false;
-                result=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action=action=="clear" ? "cell_preview" : "cell_insert",
+                if(!SelectArabicText((string)result["address"],(string)result["text"],action=="insert",scope=="slide_",out start,out end)) return false;
+                result=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action=scope+(action=="clear" ? "preview" : "insert"),
                     character,start,end});
             }
             if(action=="clear" && (string)result["state"]=="ok") {
@@ -106,8 +134,9 @@ internal sealed partial class Shell
                     preview.AcceptButton=preview.CancelButton=cancel;
                     if(preview.ShowDialog(this)!=DialogResult.OK) return false;
                 }
-                result=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action=cell ? "cell_clear" : "clear"});
+                result=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action=scope+"clear"});
             }
+            ArabicCommandState=action+": "+(string)result["state"];
             switch((string)result["state"]) {
                 case "ok": return true;
                 case "empty": feedback=action=="clear"?L("Select text containing diacritics."):L("No edit available.");break;
@@ -116,7 +145,7 @@ internal sealed partial class Shell
                 default: feedback=L("Place the caret in editable text.");break;
             }
             return false;
-        } catch(Exception ex) {Error(ex);feedback=message.Text;return false;}
+        } catch(Exception ex) {ArabicCommandState=ex.GetType().Name;Error(ex);feedback=message.Text;return false;}
         finally {tab.Busy=false;RefreshUI();if(feedback!=null) message.Text=feedback;}
     }
 }

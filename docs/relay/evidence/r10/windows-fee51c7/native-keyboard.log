@@ -1,0 +1,4 @@
+Native Ctrl+A selects three objects and Mo Arabic refuses that selection
+1 {'state': 'text', 'text': '', 'address': ''}
+2 {'state': 'text', 'text': '', 'address': ''}
+3 {'state': 'text', 'text': 'A🟦 مُهندس ۖ سَ', 'address': ''}

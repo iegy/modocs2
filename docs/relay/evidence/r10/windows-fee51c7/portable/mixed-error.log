@@ -1,0 +1,14 @@
+System.InvalidOperationException: Expected one editable cell or slide text shape
+   at WorkspaceSmoke.<EditArabicObjectText>d__2eb.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification(Task task)
+   at WorkspaceSmoke.<CheckArabicSlide>d__47a.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification(Task task)
+   at WorkspaceSmoke.<Mixed>d__432.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification(Task task)
+   at WorkspaceSmoke.<>c__DisplayClass489.<<Main>b__485>d__48f.MoveNext()

@@ -1,11 +1,10 @@
 """Own a single private Office process tree; document controllers own its frames."""
 import json
 from pathlib import Path
-import subprocess
 import sys
 import uuid
 
-from office_profile import prepare_profile
+from office_profile import launch_office
 from worker import contain_process_tree
 
 
@@ -20,13 +19,7 @@ def main():
             request = json.loads(line)
             if request["cmd"] == "shared_start":
                 if launcher is None:
-                    profile = prepare_profile(program, session)
-                    launcher = subprocess.Popen(
-                        [str(program / "soffice.exe"), "-env:UserInstallation=" + profile.as_uri(),
-                         "--nologo", "--nodefault", "--norestore", "--nofirststartwizard",
-                         "--language=" + request["ui_language"],
-                         "--accept=" + address + ";StarOffice.ServiceManager"],
-                        cwd=program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    launcher = launch_office(program, session, pipe, request["ui_language"])
                 result = {"pipe": pipe}
             elif request["cmd"] in ("release_frame", "shared_health"):
                 # Normal opens never import UNO in the service supervisor.

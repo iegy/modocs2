@@ -1,0 +1,9 @@
+System.InvalidOperationException: Close edited presentation .odp 
+   at WorkspaceSmoke.<CloseTemplate>d__e.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at WorkspaceSmoke.<CheckSlideStructure>d__460.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification(Task task)
+   at WorkspaceSmoke.<>c__DisplayClass4d9.<<Main>b__4d5>d__4df.MoveNext()

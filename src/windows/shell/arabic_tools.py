@@ -43,7 +43,7 @@ def same_range(left, right):
             left.Text.compareRegionEnds(left.End, right.End) == 0)
 
 
-def clearable_runs(selected):
+def clearable_runs(selected, plain_only=False):
     # Writer enumerates text portions clipped to the selection, retaining run
     # formatting. Verify their complete correspondence before touching any run.
     if not hasattr(selected, "createEnumeration"):
@@ -56,6 +56,8 @@ def clearable_runs(selected):
         for portion in paragraph.createEnumeration():
             value = portion.String
             pieces.append(value)
+            if plain_only and portion.TextPortionType != "Text":
+                return None
             clean = clear_marks(value)
             if value != clean:
                 if portion.TextPortionType != "Text":

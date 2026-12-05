@@ -109,12 +109,26 @@ internal static class WorkspaceSmoke
         Console.WriteLine("{0}: tab={1} busy={2} dirty={3} selected={4} embedded={5} enginePID={6} foreground={7}",
             stage, tab.Id, tab.Busy, tab.Dirty, shell.Current == tab,
             Shell.IsChild(tab.Surface.Handle, tab.Child), enginePid, GetForegroundWindow());
+        var elapsed=Stopwatch.StartNew();
         using (var timer = new Timer { Interval = 100 }) {
             timer.Tick += delegate {
                 var popup = GetLastActivePopup(shell.Handle);
-                if (popup != shell.Handle && popup != IntPtr.Zero) {
+                if (popup != shell.Handle && popup != IntPtr.Zero && IsWindowVisible(popup)) {
                     timer.Stop();
-                    Console.WriteLine("{0}: popup={1} foreground={2}", stage, popup, GetForegroundWindow());
+                    var caption=new System.Text.StringBuilder(128);
+                    GetWindowText(popup,caption,caption.Capacity);
+                    var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(form=>form.Handle==popup);
+                    Console.WriteLine("{0}: popup={1} foreground={2} form={3} title={4} elapsed-ms={5}",
+                        stage,popup,GetForegroundWindow(),dialog==null ? "native" : dialog.Name,caption,elapsed.ElapsedMilliseconds);
+                    if (tab.Extension==".odp" || tab.Extension==".pptx" || tab.Extension==".ppt") {
+                        string folder=Environment.GetEnvironmentVariable("MODOCS_GUI_DIAGNOSTICS");
+                        string name="presentation-close-"+tab.Id.ToString();
+                        shell.ExportDiagnosticReport(Path.Combine(folder,name+".txt"));
+                        Capture(shell,folder,name);
+                        // Preserve the failure and release only the shell's unexpected confirmation.
+                        if (dialog!=null && (dialog.Name=="CloseEditor" || dialog.Name=="SaveCopyBeforeClosing"))
+                            ((Button)dialog.Controls.Find("cancel",true).Single()).PerformClick();
+                    }
                 }
             };
             timer.Start();
@@ -479,21 +493,51 @@ internal static class WorkspaceSmoke
         Key(Keys.T,true,true);
         await Wait(()=>host.Pages.Count==2 && !shell.Current.Busy,"Reopen the last closed file");
         Require(shell.Current.FilePath==sheet,"Reopen resolved the last closed Calc path");
-        var close=strip.Items.Find("closeActiveDocument",false).Single() as ToolStripButton;
-        Require(close!=null && close.Enabled && close.AccessibilityObject.Name.Contains("Close tab"),"Visible accessible close action");
+        var close=TabHeader(strip,shell.Current).Close;
+        Require(close.Enabled && close.AccessibilityObject.Name.Contains("Close tab"),"Visible accessible close action");
         close.PerformClick();
-        await Wait(()=>shell.Current==writer && host.Pages.Count==1,"Close reopened tab from native rail");
+        await Wait(()=>shell.Current==writer && host.Pages.Count==1,"Close reopened tab from its header");
         Require(writer.Child==handle,"Closing from the rail preserves Writer");
+
+        Require(await shell.OpenDocument(null),"Open a tab for the dirty close check");
+        var dirty=shell.Current;
+        await TypeWriter(shell,dirty,"Keep this edit");
+        await Wait(()=>dirty.Dirty,"Dirty tab ready for an inline close");
+        shell.BeginInvoke((Action)delegate { TabHeader(strip,dirty).Close.PerformClick(); });
+        await Wait(()=>Application.OpenForms["SaveCopyBeforeClosing"]!=null,"Inline close asks before discarding edits");
+        var prompt=Application.OpenForms["SaveCopyBeforeClosing"];
+        ((Button)prompt.Controls.Find("cancel",true).Single()).PerformClick();
+        await Wait(()=>!dirty.Busy,"Cancel the inline close");
+        Require(host.Pages.Contains(dirty) && dirty.Dirty,"Cancel preserves the dirty document");
+        string saved=Path.Combine(evidence,"inline-close-preserved.docx");
+        Require(await shell.SaveDocument(dirty,saved) && await shell.CloseDocument(dirty),"Save the edit kept by cancellation");
         Console.WriteLine("PASS pin, reorder, vertical layout, tab search, close others and reopen.");
+    }
+
+    static DocumentTabHeader TabHeader(ToolStrip strip,DocumentTab page)
+    {
+        return strip.Items.OfType<DocumentTabHeader>().Single(item=>item.Tag==page);
+    }
+
+    static void ClickInlineTabClose(ToolStrip strip,DocumentTab page)
+    {
+        var header=TabHeader(strip,page);
+        var bounds=header.Close.Bounds;
+        var point=header.Strip.PointToScreen(new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2));
+        Require(WindowFromPoint(point)==header.Strip.Handle && SetCursorPos(point.X,point.Y),
+            "Point to the selected tab header's inline close control");
+        mouse_event(2,0,0,0,UIntPtr.Zero);
+        mouse_event(4,0,0,0,UIntPtr.Zero);
     }
 
     static Task DragTab(ToolStrip strip,DocumentTab from,DocumentTab after)
     {
-        var source=strip.Items.Cast<ToolStripItem>().Single(item=>item.Text==from.Text);
-        var target=strip.Items.Cast<ToolStripItem>().Single(item=>item.Text==after.Text);
+        var source=TabHeader(strip,from);
+        var target=TabHeader(strip,after);
         bool vertical=strip.Dock!=DockStyle.Top;
         bool rtl=strip.RightToLeft==RightToLeft.Yes;
-        var start=strip.PointToScreen(new Point(source.Bounds.Left+source.Width/2,source.Bounds.Top+source.Height/2));
+        var start=source.Strip.PointToScreen(new Point(source.Label.Bounds.Left+source.Label.Width/2,
+            source.Label.Bounds.Top+source.Label.Height/2));
         var destination=vertical ? new Point(target.Bounds.Left+target.Width/2,target.Bounds.Bottom-5) :
             new Point(rtl ? target.Bounds.Left+5 : target.Bounds.Right-5,target.Bounds.Top+target.Height/2);
         var end=strip.PointToScreen(destination);
@@ -517,7 +561,8 @@ internal static class WorkspaceSmoke
         Require(visibleChrome.All(bar=>!stripArea.IntersectsWith(bar.RectangleToScreen(bar.ClientRectangle))),
             "Document rail does not overlap workspace header or ribbon");
         Require(strip.Visible && source.Placement==ToolStripItemPlacement.Main && target.Placement==ToolStripItemPlacement.Main &&
-            hitStart==strip.Handle && hitEnd==strip.Handle,"Visible native tab strip owns both pointer hit points");
+            (hitStart==strip.Handle || Shell.IsChild(strip.Handle,hitStart)) &&
+            (hitEnd==strip.Handle || Shell.IsChild(strip.Handle,hitEnd)),"Visible tab headers own both pointer hit points");
         Require(SetCursorPos(start.X,start.Y),"Move pointer to Writer tab");
         var dragSize=SystemInformation.DragSize;
         int threshold=(vertical ? dragSize.Height : dragSize.Width)+4;
@@ -556,9 +601,233 @@ internal static class WorkspaceSmoke
             rect.Left,rect.Top,rect.Right,rect.Bottom,GetParent(hwnd),GetWindow(hwnd,previousInZOrder),GetWindow(hwnd,nextInZOrder));
     }
 
+    static void CheckArabicCommandDescriptions(Shell shell,DocumentHost host)
+    {
+        var active=shell.Current;
+        var ribbon=Children(shell).OfType<ToolStrip>()
+            .Single(bar=>bar.AccessibleName==WorkspaceText.Get("Contextual ribbon",true));
+        foreach(var command in new[]{new[]{"new","جديد","إنشاء مستند جديد","Ctrl+N"},
+            new[]{"open","فتح…","فتح مستند محلي","Ctrl+O"},new[]{"save","حفظ","حفظ المستند الحالي","Ctrl+S"}}) {
+            var button=ribbon.Items.Find(command[0],false).Single();
+            Require(button.Text==command[1] && button.AccessibilityObject.Name==command[1] &&
+                button.AccessibleDescription==command[2] && button.ToolTipText==command[2]+" ("+command[3]+")",
+                "Arabic main toolbar label, tooltip and accessible description for "+command[0]);
+        }
+        var review=ribbon.Items.OfType<ToolStripDropDownButton>().Single(item=>item.Text==WorkspaceText.Get("Review changes",true));
+        Require(review.ToolTipText==review.Text && review.AccessibleDescription==review.Text,
+            "Writer review descriptions change with the workspace language");
+        foreach (var page in host.Pages) {
+            host.SelectPage(page);
+            string menu=page.Extension==".docx" ? "writerFormatting" :
+                page.Extension==".xlsx" ? "calcFormatting" : "slideFormatting";
+            string expected=WorkspaceText.Get(page.Extension==".docx" ? "Formatting" :
+                page.Extension==".xlsx" ? "Sheet tools" : "Slide tools",true);
+            var item=ribbon.Items.Find(menu,false).Single();
+            Require(item.Text==expected && item.AccessibilityObject.Name==expected &&
+                item.AccessibleDescription==expected && item.ToolTipText==expected,
+                "Arabic contextual menu metadata for "+page.Extension);
+        }
+        host.SelectPage(active);
+    }
+
+    static void ClickLanguageItem(ToolStripItem item)
+    {
+        var owner=item.GetCurrentParent();
+        Point point=owner.PointToScreen(new Point(item.Bounds.Left+item.Width/2,item.Bounds.Top+item.Height/2));
+        Require(WindowFromPoint(point)==owner.Handle && SetCursorPos(point.X,point.Y),
+            "Hit-test the visible language control");
+        mouse_event(2,0,0,0,UIntPtr.Zero);
+        mouse_event(4,0,0,0,UIntPtr.Zero);
+    }
+
+    static ToolStripButton FindLanguageButton(Shell shell)
+    {
+        return Children(shell).OfType<ToolStrip>().Where(strip=>strip.Visible)
+            .SelectMany(strip=>strip.Items.OfType<ToolStripButton>())
+            .FirstOrDefault(item=>item.Available && (item.Name=="language" || item.Name=="homeLanguage"));
+    }
+
+    static async Task SwitchLanguage(Shell shell, string evidence, bool toArabic, string stage)
+    {
+        var host=Children(shell).OfType<DocumentHost>().Single();
+        var rail=Children(host).OfType<ToolStrip>().Single(strip=>strip.AccessibleRole==AccessibleRole.PageTabList);
+        bool vertical=rail.Dock!=DockStyle.Top;
+        var pages=host.Pages.ToArray();
+        var handles=pages.Select(page=>page.Child).ToArray();
+        var surfaces=pages.Select(page=>page.Surface.Handle).ToArray();
+        var editors=pages.Select(page=>page.Editor).ToArray();
+        var dirty=pages.Select(page=>page.Dirty).ToArray();
+        var active=host.Selected;
+        var button=FindLanguageButton(shell);
+        Require(button!=null,"Find the visible language button at "+stage);
+        if (button.Placement==ToolStripItemPlacement.Overflow) button.Owner.OverflowButton.ShowDropDown();
+        var direction=toArabic ? RightToLeft.Yes : RightToLeft.No;
+        string trace=Path.Combine(evidence,"language-events.log");
+        Action<string> log=value=>File.AppendAllText(trace,DateTime.UtcNow.ToString("O")+" "+stage+" "+value+Environment.NewLine);
+        var controls=new List<Control>{button.Owner,rail,host};
+        if (active!=null) controls.Add(active.Surface);
+        EventHandler rtl=(sender,args)=>log(((Control)sender).GetType().Name+" direction changed");
+        EventHandler destroyed=(sender,args)=>log(((Control)sender).GetType().Name+" handle destroyed");
+        EventHandler created=(sender,args)=>log(((Control)sender).GetType().Name+" handle created");
+        EventHandler sized=(sender,args)=>log(((Control)sender).GetType().Name+" size changed");
+        EventHandler clicked=(sender,args)=>log("click handlers reached the probe");
+        button.Click+=clicked;
+        foreach (var control in controls) {
+            control.RightToLeftChanged+=rtl;
+            control.HandleDestroyed+=destroyed;
+            control.HandleCreated+=created;
+            control.SizeChanged+=sized;
+        }
+        try {
+            log("click "+button.Text);
+            using (var watchdog=new System.Threading.Timer(delegate {
+                log("switch deadline elapsed");
+                File.WriteAllText(Path.Combine(evidence,"language-watchdog.txt"),shell.DiagnosticReport);
+            },null,TimeSpan.FromSeconds(12),System.Threading.Timeout.InfiniteTimeSpan)) {
+                ClickLanguageItem(button);
+                await Wait(()=>WorkspaceSettings.Read("Language","")==(toArabic ? "ar" : "en") &&
+                    rail.RightToLeft==direction && FindLanguageButton(shell)!=null &&
+                    FindLanguageButton(shell).Text==WorkspaceText.Get("العربية",toArabic),"Language switch "+stage);
+                log("switch complete");
+            }
+        } finally {
+            button.Click-=clicked;
+            foreach (var control in controls) {
+                control.RightToLeftChanged-=rtl;
+                control.HandleDestroyed-=destroyed;
+                control.HandleCreated-=created;
+                control.SizeChanged-=sized;
+            }
+        }
+        CheckPublisherFooter(shell,toArabic);
+        Require(rail.Dock==(vertical ? (toArabic ? DockStyle.Right : DockStyle.Left) : DockStyle.Top),
+            "Retain the tab rail layout and mirror it in the selected direction");
+        Require(host.Selected==active && host.Pages.SequenceEqual(pages),"Retain tab order and active document");
+        for(int i=0;i<pages.Length;i++) {
+            Require(pages[i].Child==handles[i] && pages[i].Surface.Handle==surfaces[i] &&
+                pages[i].Editor==editors[i] && pages[i].Dirty==dirty[i] &&
+                Shell.IsChild(surfaces[i],handles[i]),"Retain each embedded editor and its edit state");
+        }
+        if (active!=null) await CheckOfficeLocale(active,active.Editor.OfficeLocale);
+    }
+
+    static async Task CloseLanguageDocument(Shell shell,DocumentTab page,string evidence)
+    {
+        string extension=page.Extension;
+        var uiThread=System.Threading.Thread.CurrentThread;
+        var host=Children(shell).OfType<DocumentHost>().Single();
+        var rail=host.Controls.OfType<ToolStrip>().Single();
+        var header=rail.Items.OfType<DocumentTabHeader>().Single(item=>item.Tag==page);
+        var home=Children(shell).OfType<Panel>().First(panel=>panel.AutoScroll);
+        var container=page.Parent;
+        string eventPath=Path.Combine(evidence,"language-close-events.log");
+        Action<string> log=message=>File.AppendAllText(eventPath,DateTime.UtcNow.ToString("O")+
+            " "+extension+" "+message+Environment.NewLine);
+        ControlEventHandler pageRemoved=(sender,args)=>log("document surface removed");
+        ControlEventHandler homeRemoved=(sender,args)=>log("previous Home removed");
+        ControlEventHandler homeAdded=(sender,args)=>log("new Home added");
+        EventHandler homeVisibility=(sender,args)=>log("Home visible="+home.Visible);
+        EventHandler tabDisposed=(sender,args)=>log("document header disposed");
+        using (var watchdog=new System.Threading.Timer(delegate {
+            File.WriteAllText(Path.Combine(evidence,"language-close-watchdog.txt"),shell.DiagnosticReport);
+            string stackPath=Path.Combine(evidence,"language-close-stack.txt");
+            try {
+                StackTrace stack;
+                // The .NET Framework debugger API can sample a suspended
+                // thread in this diagnostic process. Resume before formatting.
+#pragma warning disable 618
+                uiThread.Suspend();
+                try { stack=new StackTrace(uiThread,false); }
+                finally { uiThread.Resume(); }
+#pragma warning restore 618
+                File.WriteAllText(stackPath,stack.ToString());
+            } catch (Exception ex) { File.WriteAllText(stackPath,ex.ToString()); }
+        },null,TimeSpan.FromSeconds(18),System.Threading.Timeout.InfiniteTimeSpan)) {
+            container.ControlRemoved+=pageRemoved;
+            home.ControlRemoved+=homeRemoved;
+            home.ControlAdded+=homeAdded;
+            home.VisibleChanged+=homeVisibility;
+            header.Disposed+=tabDisposed;
+            try {
+                log("close requested");
+                Console.WriteLine("Close language case "+extension);
+                Require(await shell.CloseDocument(page) && page.IsDisposed,
+                    "Close the "+extension+" language case");
+                Console.WriteLine("Closed language case "+extension);
+            } finally {
+                container.ControlRemoved-=pageRemoved;
+                home.ControlRemoved-=homeRemoved;
+                home.ControlAdded-=homeAdded;
+                home.VisibleChanged-=homeVisibility;
+                header.Disposed-=tabDisposed;
+            }
+        }
+    }
+
+    static async Task CheckLanguageSwitch(Shell shell,string evidence,string fixtures,bool startedArabic)
+    {
+        Console.WriteLine("Language switch start: {0}, {1} memory",startedArabic ? "Arabic" : "English",
+            shell.LowMemory ? "low" : "standard");
+        var paths=new[]{"writer.docx","calc.xlsx","impress.pptx"}.Select(name=>Path.Combine(fixtures,name)).ToArray();
+        var original=paths.Select(File.ReadAllBytes).ToArray();
+        foreach (var path in paths.Take(2)) {
+            Require(await shell.OpenDocument(path),"Open the no-switch control "+Path.GetFileName(path));
+            await CloseLanguageDocument(shell,shell.Current,evidence);
+        }
+        Console.WriteLine("PASS Writer and Calc close without switching");
+        bool homeAvailable=FindLanguageButton(shell)!=null;
+        if (homeAvailable) {
+            await SwitchLanguage(shell,evidence,!startedArabic,"home-away");
+            await SwitchLanguage(shell,evidence,startedArabic,"home-back");
+            Capture(shell,evidence,"home-language");
+        } else Console.WriteLine("No language command is visible on Home");
+        foreach (var path in paths) {
+            Require(await shell.OpenDocument(path),"Open "+Path.GetFileName(path));
+            var page=shell.Current;
+            await SwitchLanguage(shell,evidence,!startedArabic,page.Extension+"-away");
+            await SwitchLanguage(shell,evidence,startedArabic,page.Extension+"-back");
+            await CloseLanguageDocument(shell,page,evidence);
+        }
+        Require(await shell.OpenDocument(paths[0]),"Open Writer for unsaved-edit case");
+        var writer=shell.Current;
+        const string marker="Locale edit";
+        await TypeWriter(shell,writer,marker,true);
+        Require((await ReadLegacyWriter(writer,evidence,fixtures,"before-switch-edit")).Contains(marker),
+            "The intended edit is present in the live Writer model before switching");
+        Require(await shell.OpenDocument(paths[1]) && await shell.OpenDocument(paths[2]),"Open Calc and Impress beside dirty Writer");
+        TabMenu(shell,"vertical");
+        shell.Size=new Size(860,620);
+        await Task.Delay(120);
+        await SwitchLanguage(shell,evidence,!startedArabic,"mixed-dirty-inactive");
+        var host=Children(shell).OfType<DocumentHost>().Single();
+        host.SelectPage(writer);
+        await SwitchLanguage(shell,evidence,startedArabic,"mixed-dirty-active");
+        Require(writer.Dirty,"Preserve the unsaved Writer edit");
+        Capture(shell,evidence,"dirty-language");
+        string saved=Path.Combine(evidence,"language-edited.docx");
+        Require(await shell.SaveDocument(writer,saved),"Read back the preserved edit");
+        Require(Part(saved,"word/document.xml").Root.Value.Contains(marker),"The unsaved text survives the language switches");
+        foreach (var page in host.Pages.ToArray())
+            await CloseLanguageDocument(shell,page,evidence);
+        Require(host.Pages.Count==0 && host.Selected==null,"Return to Home after closing the language test files");
+        Require(paths.Select((path,index)=>original[index].SequenceEqual(File.ReadAllBytes(path))).All(same=>same),
+            "Preserve all original files");
+        Require(homeAvailable,"The language command is available on Home");
+        await SwitchLanguage(shell,evidence,!startedArabic,"home-before-restart");
+    }
+
     static async Task CheckTabLayoutAfterLocaleSwitch(Shell shell,string evidence,string fixtures)
     {
         CheckPublisherFooter(shell,WorkspaceSettings.Read("Language","ar")=="ar");
+        if(Environment.GetEnvironmentVariable("MODOCS_R10_TAB_CLOSE")=="true") {
+            foreach(var item in new[]{new[]{"blank","docx"},new[]{"sheet","xlsx"},new[]{"presentation","pptx"}}) {
+                Require(await shell.OpenDocument(null,item[0]),"Open the fresh Arabic editor for "+item[1]);
+                var page=shell.Current;
+                await CheckOfficeLocale(page,"ar");
+                Capture(shell,evidence,"native-ar-"+item[1]);
+                Require(await shell.CloseDocument(page),"Close the fresh Arabic editor for "+item[1]);
+            }
+        }
         await SetOptions(shell,false,false,true,false);
         Require(await shell.OpenDocument(Path.Combine(fixtures,"writer.docx")),"Open Writer after the locale switch");
         var writer=shell.Current;
@@ -571,13 +840,26 @@ internal static class WorkspaceSmoke
         var strip=Children(host).OfType<ToolStrip>().Single(bar=>bar.AccessibleRole==AccessibleRole.PageTabList);
         TabMenu(shell,"pinTab");
         foreach (bool rtl in new[]{false,true}) {
-            if(rtl) await shell.Command("language");
+            if(rtl) {
+                await shell.Command("language");
+                CheckArabicCommandDescriptions(shell,host);
+            }
             foreach (bool vertical in new[]{false,true}) {
                 if (vertical!=(strip.Dock!=DockStyle.Top)) TabMenu(shell,vertical ? "vertical" : "horizontal");
                 shell.Size=new Size(640,420);
                 await Task.Delay(120);
                 Require(strip.Dock==(vertical ? (rtl ? DockStyle.Right : DockStyle.Left) : DockStyle.Top) &&
                     strip.RightToLeft==(rtl ? RightToLeft.Yes : RightToLeft.No),"Native rail orientation and direction");
+                foreach (var page in host.Pages) {
+                    var header=TabHeader(strip,page);
+                    var close=header.Close;
+                    string name=String.Format(WorkspaceText.Get("Close tab {0}",rtl),page.Title);
+                    Require(header.Placement==ToolStripItemPlacement.Main && close.Available &&
+                        close.AccessibilityObject.Name==name && close.AccessibleDescription==name && close.ToolTipText==name,
+                        "Each visible tab exposes its localized inline close action");
+                    Require(rtl ? close.Bounds.Right<=header.Label.Bounds.Left :
+                        close.Bounds.Left>=header.Label.Bounds.Right,"Close trails its own title in the current direction");
+                }
                 var a=host.Pages[1];
                 var b=host.Pages[2];
                 Require(host.Pages[0]==slides && host.IsPinned(slides),"Pinned group remains first");
@@ -590,6 +872,33 @@ internal static class WorkspaceSmoke
                     vertical ? "vertical" : "horizontal");
             }
         }
+        var active=shell.Current;
+        string inactivePath=Path.Combine(evidence,"inactive-close-source.txt");
+        File.WriteAllText(inactivePath,"Keep the inactive source");
+        byte[] untouched=File.ReadAllBytes(inactivePath);
+        Require(await shell.OpenDocument(inactivePath),"Open the inactive close fixture");
+        var inactive=shell.Current;
+        host.SelectPage(active);
+        ClickInlineTabClose(strip,inactive);
+        await Wait(()=>inactive.IsDisposed,"Inline close targets the inactive tab");
+        Require(shell.Current==active && untouched.SequenceEqual(File.ReadAllBytes(inactivePath)),
+            "Closing an inactive tab keeps the active editor and input file");
+        string dirtyPath=Path.Combine(evidence,"active-close-source.docx");
+        File.Copy(Path.Combine(fixtures,"writer.docx"),dirtyPath);
+        byte[] dirtySource=File.ReadAllBytes(dirtyPath);
+        Require(await shell.OpenDocument(dirtyPath),"Open the active dirty-close fixture");
+        var dirty=shell.Current;
+        await TypeWriter(shell,dirty," — تعديل");
+        await Wait(()=>dirty.Dirty,"Active Writer tab records its unsaved edit");
+        ClickInlineTabClose(strip,dirty);
+        await Wait(()=>Application.OpenForms["SaveCopyBeforeClosing"]!=null,"Active inline close asks about unsaved edits");
+        var dirtyPrompt=Application.OpenForms["SaveCopyBeforeClosing"];
+        var cancelClose=(Button)dirtyPrompt.Controls.Find("cancel",true).Single();
+        Require(cancelClose.Text==WorkspaceText.Get("Cancel",true),"Arabic inline close cancellation");
+        cancelClose.PerformClick();
+        await Wait(()=>!dirty.Busy && Application.OpenForms["SaveCopyBeforeClosing"]==null,"Cancel the active inline close");
+        Require(shell.Current==dirty && dirty.Dirty && dirtySource.SequenceEqual(File.ReadAllBytes(dirtyPath)),
+            "Cancelling the active inline close keeps the edit and protects the original");
         foreach(var page in host.Pages.ToArray()) {
             var source=page.FilePath;
             byte[] original=File.ReadAllBytes(source);
@@ -754,7 +1063,8 @@ internal static class WorkspaceSmoke
     }
 
     static async Task CheckNew(Shell shell, string evidence) {
-        foreach (var format in new[] { new[] {"blank",".docx"}, new[] {"sheet",".xlsx"}, new[] {"presentation",".pptx"}, new[] {"text",".txt"} }) {
+        foreach (var format in new[] { new[] {"blank",".docx"}, new[] {"sheet",".xlsx"}, new[] {"presentation",".pptx"},
+            new[] {"odp",".odp"}, new[] {"ppt",".ppt"}, new[] {"text",".txt"} }) {
             shell.Activate();
             shell.BeginInvoke((Action)delegate { Key(Keys.N, true); });
             await Wait(() => Application.OpenForms["NewDocument"] != null, "Ctrl+N opened creation chooser");
@@ -804,18 +1114,75 @@ internal static class WorkspaceSmoke
         return tab;
     }
 
-    static async Task TypeWriter(Shell shell,DocumentTab tab,string value,bool append=false) {
+    static async Task CheckWriterWebRecovery(Shell shell,string evidence,string fixtures,string phase) {
+        bool link=phase.EndsWith("-link",StringComparison.Ordinal);
+        string ext=phase.Contains("-odt-") ? ".odt" : ".docx";
+        string source=ext==".odt" ? Path.Combine(fixtures,"..","windows-writer","preview-two-pages.odt")
+            : Path.Combine(fixtures,"writer.docx");
+        source=Path.GetFullPath(source);
+        byte[] original=File.ReadAllBytes(source);
+        Require(await shell.OpenDocument(source),"Open Writer source");
+        var tab=shell.Current;
+        await TypeWriter(shell,tab,"مستند تجربة "+(link ? "www.iegy.net" : "اختبار"),true);
+        Require(NativeKeyboard.EditorFocused(tab),"Writer owns the keyboard before Space");
+        Key(Keys.Space);
+        bool space=false,nativeLink=false;
+        var timer=Stopwatch.StartNew();
+        do {
+            await Task.Delay(100);
+            var state=await tab.Editor.Call(new {cmd="writer_web_state",tab=tab.Id});
+            space=(bool)state["space"];nativeLink=(bool)state["linked"];
+        } while(timer.ElapsedMilliseconds<5000 && (!space || nativeLink!=link));
+        Console.WriteLine("nativeSpace={0} nativeHyperlink={1}",space,nativeLink);
+        string saved=Path.Combine(evidence,"saved"+ext);
+        Require(await shell.ExportDocument(tab,Path.Combine(evidence,"before-save.pdf")),"Export hyperlink evidence");
+        bool published=await shell.SaveDocument(tab,saved);
+        Console.WriteLine("save={0} error={1}",published,shell.LastError);
+        if(published) {
+            await CloseTemplate(shell,tab,"Close saved copy");
+            Require(await shell.OpenDocument(saved),"Reopen saved Writer copy");
+            tab=shell.Current;
+        }
+        const string marker="آخر تعديل MoDocsLatest";
+        await TypeWriter(shell,tab,marker,true);
+        await shell.CheckpointEdits();
+        string recovery=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MoDocs","Recovery",tab.RecoveryId+ext+".recovery");
+        bool latest=false,restored=false,linked=false;
+        if(File.Exists(recovery)) {
+            string dest=Path.Combine(evidence,"restored"+ext);
+            File.WriteAllBytes(dest,ProtectedData.Unprotect(File.ReadAllBytes(recovery),null,DataProtectionScope.CurrentUser));
+            var xml=Part(dest,ext==".odt" ? "content.xml" : "word/document.xml");
+            latest=String.Concat(xml.DescendantNodes().OfType<XText>().Select(x=>x.Value)).Contains(marker);
+            linked=ext==".odt" ? xml.Descendants().Any(x=>x.Name.LocalName=="a" && x.Attributes().Any(a=>a.Name.LocalName=="href" && a.Value.Contains("www.iegy.net"))) :
+                Part(dest,"word/_rels/document.xml.rels").Root.Elements().Any(x=>((string)x.Attribute("Type")??"").EndsWith("/hyperlink") &&
+                    ((string)x.Attribute("Target")??"").Contains("www.iegy.net"));
+            restored=await shell.OpenDocument(dest);
+        } else {
+            try { await tab.Editor.Call(new {cmd="recovery",tab=tab.Id,generation=-1}); }
+            catch(Exception ex) { Console.WriteLine("Recovery controller: "+ex.Message); }
+        }
+        bool unchanged=original.SequenceEqual(File.ReadAllBytes(source));
+        Console.WriteLine("reopenedRecovery={0} latest={1} hyperlink={2} unchangedOriginal={3}",restored,latest,linked,unchanged);
+        Require(space && nativeLink==link && published && latest && restored && linked==link && unchanged,"Writer save and latest protected recovery "+phase);
+        Require(await shell.SaveDocument(tab,Path.Combine(evidence,"final"+ext)),"Save final test edit");
+    }
+
+    static async Task TypeWriter(Shell shell,DocumentTab tab,string value,bool append=false,bool clickPage=false) {
         await shell.FocusTab(tab);
-        if(append) {
-            // The reopened document can retain focus in an annotation or a
-            // table control. Click the document area before sending body keys.
+        if(append || clickPage) {
+            // A native window focus check can also match a toolbar or another
+            // embedded control. Click the page before sending legacy body keys.
             var point=tab.Surface.PointToScreen(new Point(tab.Surface.ClientSize.Width*2/5,
                 tab.Surface.ClientSize.Height*2/3));
             Require(Shell.IsChild(tab.Surface.Handle,WindowFromPoint(point)),"Writer document area is visible and hit-testable");
             Require(SetCursorPos(point.X,point.Y),"Move the real pointer into the Writer page");
             mouse_event(2,0,0,0,UIntPtr.Zero);
             mouse_event(4,0,0,0,UIntPtr.Zero);
+            await Task.Delay(60);
             await Wait(()=>NativeKeyboard.EditorFocused(tab),"Pointer activated the native Writer document");
+        }
+        if(append) {
             NativeKeyboard.Send(new NativeKeyboard.KeyStroke {VirtualKey=0x11},
                 new NativeKeyboard.KeyStroke {VirtualKey=0x23,Flags=1},
                 new NativeKeyboard.KeyStroke {VirtualKey=0x23,Flags=3},
@@ -931,17 +1298,78 @@ internal static class WorkspaceSmoke
         Require(await shell.ExportDocument(tab,pages),"Publish the two-page Writer preview source");
         await CheckWriterPreview(shell,tab,evidence,true);
         await CloseTemplate(shell,tab,"Close the two-page preview fixture");
+        await CheckPrintRange(evidence,fixtures);
         Console.WriteLine("PASS localized Writer preview and Windows virtual print");
     }
 
-    static bool PreviewShowsPaper(IntPtr window) {
+    // PRINT-01: the dialog must offer Pages, and only the selected pages may
+    // reach the driver, in order. inspect_print.py reads the page markers.
+    static async Task CheckPrintRange(string evidence,string fixtures) {
+        string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-writer","print-range-eight-pages.pdf"));
+        using(var document=new PdfPrintDocument(source,"MoDocs synthetic")) {
+            Require(document.PageCount==8,"Open the eight-page print range fixture");
+            using(var dialog=Shell.CreatePrintDialog(document,4)) {
+                var range=document.PrinterSettings;
+                Require(dialog.AllowSomePages && dialog.AllowCurrentPage && !dialog.AllowSelection,
+                    "The print dialog offers page ranges and the current preview page");
+                Require(range.MinimumPage==1 && range.MaximumPage==8 && range.FromPage==1 && range.ToPage==8 &&
+                    range.PrintRange==PrintRange.AllPages,"The print dialog starts with all eight pages");
+            }
+            using(var dialog=Shell.CreatePrintDialog(document,-1))
+                Require(dialog.AllowSomePages && !dialog.AllowCurrentPage,"Printing from a tab offers ranges without a current page");
+            int first,last;
+            var check=new PrinterSettings {PrintRange=PrintRange.SomePages,FromPage=9,ToPage=10};
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject pages beyond the document");
+            check.FromPage=7;check.ToPage=3;
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject a reversed page range");
+            check.FromPage=0;check.ToPage=2;
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Reject page zero");
+            check.FromPage=3;check.ToPage=7;
+            Require(PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last) && first==2 && last==6,"Resolve pages 3-7");
+            check.PrintRange=PrintRange.CurrentPage;
+            Require(PdfPrintDocument.TryResolveRange(check,8,4,out first,out last) && first==4 && last==4,"Resolve the current page");
+            Require(!PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last),"Current page needs a shown page");
+            check.PrintRange=PrintRange.AllPages;
+            Require(PdfPrintDocument.TryResolveRange(check,8,-1,out first,out last) && first==0 && last==7,"Resolve all pages");
+            if(!document.PrinterSettings.IsValid) throw new InvalidOperationException("The print range gate requires a Windows printer");
+            foreach(var pages in new[] {new[] {3,7},new[] {2,2},new[] {1,8}}) {
+                document.CurrentPage=-1;
+                var settings=document.PrinterSettings;
+                settings.PrintToFile=false;
+                settings.PrintRange=pages[0]==1 && pages[1]==8 ? PrintRange.AllPages : PrintRange.SomePages;
+                settings.FromPage=pages[0];settings.ToPage=pages[1];
+                var controller=new PreviewPrintController();
+                document.PrintController=controller;
+                await Task.Run((Action)document.Print);
+                var output=controller.GetPreviewPageInfo();
+                foreach(var page in output) page.Image.Dispose();
+                Require(output.Length==pages[1]-pages[0]+1,String.Format("Preview pipeline printed {0} pages for {1}-{2}",output.Length,pages[0],pages[1]));
+            }
+            foreach(var pages in new[] {new[] {3,7},new[] {2,2}}) {
+                var settings=document.PrinterSettings;
+                document.PrintController=new StandardPrintController();
+                settings.PrinterName="Microsoft Print to PDF";
+                settings.PrintRange=PrintRange.SomePages;
+                settings.FromPage=pages[0];settings.ToPage=pages[1];
+                settings.PrintToFile=true;
+                settings.PrintFileName=Path.Combine(evidence,pages[0]==pages[1]
+                    ? "print-range-"+pages[0]+".pdf" : "print-range-"+pages[0]+"-"+pages[1]+".pdf");
+                await Task.Run((Action)document.Print);
+                Require(File.Exists(settings.PrintFileName),"Virtual printer produced "+Path.GetFileName(settings.PrintFileName));
+            }
+        }
+        Console.WriteLine("PASS print dialog page ranges and selected virtual pages");
+    }
+
+    static bool PreviewShowsPaper(IntPtr window,bool landscape=false) {
         WindowRect bounds;
         if(!GetWindowRect(window,out bounds) || !IsWindowVisible(window)) return false;
-        int width=bounds.Right-bounds.Left, y=(bounds.Top+bounds.Bottom)/2;
+        int width=bounds.Right-bounds.Left, height=bounds.Bottom-bounds.Top, y=(bounds.Top+bounds.Bottom)/2;
         using(var sample=new Bitmap(2,1)) {
             using(var paint=Graphics.FromImage(sample)) {
                 paint.CopyFromScreen(bounds.Left+width/2,y,0,0,new Size(1,1));
-                paint.CopyFromScreen(bounds.Left+width/8,y,1,0,new Size(1,1));
+                paint.CopyFromScreen(bounds.Left+(landscape ? width/2 : width/8),
+                    landscape ? bounds.Top+height/8 : y,1,0,new Size(1,1));
             }
             var paper=sample.GetPixel(0,0);
             var canvas=sample.GetPixel(1,0);
@@ -976,8 +1404,8 @@ internal static class WorkspaceSmoke
         Require(shell.DiagnosticReport.Contains("print-preview completed") && !tab.Busy,"Writer preview leaves its editing tab available");
     }
 
-    static async Task AddWriterPicture(Shell shell,DocumentTab tab,string evidence) {
-        string picture=Path.Combine(evidence,"writer-source.png");
+    static async Task AddOfficePicture(Shell shell,DocumentTab tab,string evidence,string capture,Func<Task> openPicker) {
+        string picture=Path.Combine(evidence,capture+".png");
         using(var image=new Bitmap(50,30)) {
             using(var canvas=Graphics.FromImage(image)) canvas.Clear(Color.FromArgb(32,64,110));
             image.SetPixel(8,8,Color.FromArgb(210,85,64));
@@ -985,7 +1413,7 @@ internal static class WorkspaceSmoke
         }
         var finished=new TaskCompletionSource<bool>();
         shell.BeginInvoke((Action)(async delegate {
-            try {await shell.Command("writerPicture"); finished.TrySetResult(true);}
+            try {await openPicker(); finished.TrySetResult(true);}
             catch(Exception error) {finished.TrySetException(error);}
         }));
         IntPtr picker=IntPtr.Zero;
@@ -1012,7 +1440,7 @@ internal static class WorkspaceSmoke
         var filenameText=new System.Text.StringBuilder(picture.Length+16);
         GetWindowText(filename,filenameText,filenameText.Capacity);
         Require(filenameText.ToString()==picture,"The native picker contains the full typed PNG path");
-        Capture(shell,evidence,"writer-picker-ready");
+        Capture(shell,evidence,capture+"-picker-ready");
         var open=GetDlgItem(picker,1);
         WindowRect button=default(WindowRect);
         Require(open!=IntPtr.Zero && IsWindowVisible(open) && GetWindowRect(open,out button),
@@ -1024,13 +1452,13 @@ internal static class WorkspaceSmoke
         mouse_event(4,0,0,0,UIntPtr.Zero);
         await Wait(()=>finished.Task.IsCompleted,"Finish image normalization and insertion after the real picker closes",20000);
         await finished.Task;
-        Require(!tab.Busy && shell.LastError==null,"Insert the image into Writer "+shell.LastError);
+        Require(!tab.Busy && shell.LastError==null,"Insert the image into the Office document "+shell.LastError);
     }
 
     static async Task CheckWriterImage(Shell shell,string evidence) {
         var tab=await CreateWriter(shell,"odt","مستند نصي مفتوح (.odt)");
         await TypeWriter(shell,tab,"Mo Writer picture\r\nصورة داخل المستند");
-        await AddWriterPicture(shell,tab,evidence);
+        await AddOfficePicture(shell,tab,evidence,"writer",()=>shell.Command("writerPicture"));
         string source=Path.Combine(evidence,"writer-with-image.odt");
         Require(await shell.SaveDocument(tab,source),"Publish the Writer picture test document "+shell.LastError);
         XNamespace drawing="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -1162,11 +1590,62 @@ internal static class WorkspaceSmoke
         return body.Descendants(text+"p").Select(p=>p.Value).ToArray();
     }
 
+    static async Task<string> ReadLegacyWriter(DocumentTab tab,string evidence,string fixtures,string stage) {
+        var text=await RunNativeModelProbe(tab,fixtures,"writer_native_read.py",
+            stage);
+        string body=new System.Text.UTF8Encoding(false,true).GetString(Convert.FromBase64String(text.Trim()));
+        File.WriteAllText(Path.Combine(evidence,stage+".txt"),body);
+        Console.WriteLine("{0}: {1}",stage,String.Join(" ",body.Select(ch=>((int)ch).ToString("X4"))));
+        return body.Replace("\r\n","\n");
+    }
+
+    static async Task CheckLegacyWriterStages(Shell shell,string evidence,string fixtures,string format) {
+        bool rtf=format=="rtf";
+        string name=rtf ? "RTF" : "DOC";
+        string first="Mo Writer "+name+"\r\n"+(rtf ? "مُستند عربي" : "مُستند وورد عربي");
+        string edit=rtf ? "تعديل محفوظ" : "تعديل وورد محفوظ";
+        string expected=first.Replace("\r\n","\n");
+        string source=Path.Combine(evidence,"writer-ar."+format);
+        string copy=Path.Combine(evidence,"writer-edited."+format);
+        var tab=await CreateWriter(shell,format,rtf ? "تنسيق نص منسّق (.rtf)" : "مستند وورد ٩٧–٢٠٠٣ (.doc)");
+        await TypeWriter(shell,tab,first,clickPage:true);
+        string typed=await ReadLegacyWriter(tab,evidence,fixtures,"01-typed");
+        await Wait(()=>!tab.Busy,"Writer ready for its first save");
+        Require(await shell.SaveDocument(tab,source),"Save the initial "+name+" "+shell.LastError);
+        byte[] original=File.ReadAllBytes(source);
+        string richEdit=null;
+        if(rtf) {
+            using(var reader=new RichTextBox()) {
+                reader.LoadFile(source,RichTextBoxStreamType.RichText);
+                richEdit=reader.Text.Replace("\r\n","\n").TrimEnd('\n');
+                File.WriteAllText(Path.Combine(evidence,"02-saved-richedit.txt"),richEdit);
+            }
+        }
+        await CloseTemplate(shell,tab,"Close initial "+name);
+        Require(await shell.OpenDocument(source),"Reopen the initial "+name+" "+shell.LastError);
+        tab=shell.Current;
+        string reopened=await ReadLegacyWriter(tab,evidence,fixtures,"03-reopened");
+        await TypeWriter(shell,tab,edit,true);
+        string edited=await ReadLegacyWriter(tab,evidence,fixtures,"04-edited");
+        await Wait(()=>!tab.Busy,"Writer ready to save the edit");
+        Require(await shell.SaveDocument(tab,copy),"Save the edited copy "+name+" "+shell.LastError);
+        await CloseTemplate(shell,tab,"Close edited "+name);
+        Require(await shell.OpenDocument(copy),"Reopen the edited "+name+" "+shell.LastError);
+        string final=await ReadLegacyWriter(shell.Current,evidence,fixtures,"05-edited-reopened");
+        await CloseTemplate(shell,shell.Current,"Close verified "+name);
+        Require(original.SequenceEqual(File.ReadAllBytes(source)),"Protect the initial "+name+" bytes");
+        Console.WriteLine("{0}: typed={1}, RichEdit={2}, reopened={3}, edited={4}, editedReopened={5}",
+            name,typed==expected,rtf ? (richEdit==expected).ToString() : "see independent DOC inspection",
+            reopened==expected,edited==expected+"\n"+edit,final==expected+"\n"+edit);
+        Require(typed==expected && (!rtf || richEdit==expected) && reopened==expected &&
+            edited==expected+"\n"+edit && final==expected+"\n"+edit,"Exact Arabic round trip in "+name);
+    }
+
     static async Task CheckRtf(Shell shell, string evidence) {
         var tab=await CreateWriter(shell,"rtf","تنسيق نص منسّق (.rtf)");
         const string first="Mo Writer RTF\r\nمُستند عربي";
         const string second="تعديل محفوظ";
-        await TypeWriter(shell,tab,first);
+        await TypeWriter(shell,tab,first,clickPage:true);
         string source=Path.Combine(evidence,"writer-ar.rtf");
         Require(await shell.SaveDocument(tab,source),"Publish Writer-generated RTF " + shell.LastError);
         var original=File.ReadAllBytes(source);
@@ -1190,7 +1669,7 @@ internal static class WorkspaceSmoke
         const string arabic="مُستند وورد عربي";
         const string edit="تعديل وورد محفوظ";
         var tab=await CreateWriter(shell,"doc","مستند وورد ٩٧–٢٠٠٣ (.doc)");
-        await TypeWriter(shell,tab,"Mo Writer DOC\r\n"+arabic);
+        await TypeWriter(shell,tab,"Mo Writer DOC\r\n"+arabic,clickPage:true);
         string source=Path.Combine(evidence,"writer-ar.doc");
         Require(await shell.SaveDocument(tab,source),"Publish legacy Word document " + shell.LastError);
         var original=File.ReadAllBytes(source);
@@ -1495,36 +1974,73 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS protected XLTX creation, formula result and XLSX reopen");
     }
 
-    static async Task ClickCalcCommand(Shell shell,DocumentTab tab,string action,bool enableOnly=false)
+    static Task ClickCalcCommand(Shell shell,DocumentTab tab,string action,bool enableOnly=false)
     {
-        var menu=Children(shell).OfType<ToolStrip>().SelectMany(bar=>bar.Items.OfType<ToolStripDropDownButton>())
-            .Single(item=>item.Name=="calcFormatting");
-        menu.ShowDropDown();
-        var command=(ToolStripMenuItem)menu.DropDownItems.Find(action,false).Single();
-        await Wait(()=>command.Enabled,"Enable Calc command " + action);
-        if(!enableOnly || !command.Checked) command.PerformClick();
-        menu.HideDropDown();
-        await Wait(()=>!tab.Busy,"Complete Calc command " + action);
-        await shell.FocusTab(tab);
-        await Wait(()=>NativeKeyboard.EditorFocused(tab),"Restore Calc focus after " + action);
+        return ClickFormattingCommand(shell,tab,"calcFormatting",action,enableOnly);
     }
 
-    static async Task<bool> EditArabicCell(Shell shell,string action,string character,bool confirm)
+    static async Task ClickFormattingCommand(Shell shell,DocumentTab tab,string menuName,string action,bool enableOnly=false)
     {
-        var edited=shell.ArabicEdit(action,character);
-        await Wait(()=>Application.OpenForms["ArabicCellText"]!=null || edited.IsCompleted,"Open the cell text picker");
-        var dialog=Application.OpenForms["ArabicCellText"];
-        Require(dialog!=null,"Expected one editable text cell");
-        var text=(RichTextBox)dialog.Controls.Find("cellText",true).Single();
+        var menu=Children(shell).OfType<ToolStrip>().SelectMany(bar=>bar.Items.OfType<ToolStripDropDownButton>())
+            .Single(item=>item.Name==menuName);
+        await Wait(()=>shell.Current==tab && !tab.Busy && menu.Enabled,"Open document menu for " + action);
+        menu.ShowDropDown();
+        var command=(ToolStripMenuItem)menu.DropDownItems.Find(action,false).Single();
+        try {await Wait(()=>command.Enabled && !tab.Busy,"Enable document command " + action);}
+        catch {
+            Console.WriteLine("Menu action={0} file={1} current={2} busy={3} focus={4} enabled={5} error={6}",
+                action,tab.Extension,shell.Current==tab,tab.Busy,NativeKeyboard.EditorFocused(tab),command.Enabled,shell.LastError);
+            throw;
+        }
+        if(!enableOnly || !command.Checked) command.PerformClick();
+        menu.HideDropDown();
+        await Wait(()=>!tab.Busy,"Complete document command " + action);
+        await shell.FocusTab(tab);
+        await Wait(()=>NativeKeyboard.EditorFocused(tab),"Restore editor focus after " + action);
+    }
+
+    static async Task<bool> ClickSlideArabicCommand(Shell shell,string action,string character=null)
+    {
+        var tab=shell.Current;
+        await Wait(()=>!tab.Busy && shell.arabicMenu.Enabled,"Enable the Mo Arabic toolbar");
+        var menu=shell.arabicMenu;
+        menu.ShowDropDown();
+        var items=character==null ? menu.DropDownItems :
+            ((ToolStripMenuItem)menu.DropDownItems.Find("diacritics",false).Single()).DropDownItems;
+        var command=(ToolStripMenuItem)items.Find(character==null ? action : "insert-"+character,false).Single();
+        menu.HideDropDown();
+        await Task.Yield();
+        command.PerformClick();
+        await Wait(()=>!tab.Busy && (NativeKeyboard.EditorFocused(tab) || shell.LastError!=null),
+            "Finish Mo Arabic toolbar command " + action);
+        return shell.ArabicCommandState==action+": ok";
+    }
+
+    static async Task<bool> EditArabicObjectText(Shell shell,string action,string character,bool confirm,bool slide=false)
+    {
+        string picker=slide ? "ArabicSlideText" : "ArabicCellText";
+        var tab=shell.Current;
+        Console.WriteLine("Arabic action={0} confirm={1} tab={2} busy={3} focused={4} readOnly={5}",
+            action,confirm,tab.Id,tab.Busy,NativeKeyboard.EditorFocused(tab),tab.ReadOnly);
+        var edited=slide ? ClickSlideArabicCommand(shell,action,character) : shell.ArabicEdit(action,character);
+        await Wait(()=>Application.OpenForms[picker]!=null || edited.IsCompleted,"Open the text picker");
+        var dialog=Application.OpenForms[picker];
+        if(dialog==null) Console.WriteLine("Arabic result={0} state={1} error={2}",await edited,shell.ArabicCommandState,shell.LastError);
+        Require(dialog!=null,"Expected one editable cell or slide text shape");
+        var text=(TextBoxBase)dialog.Controls.Find(slide ? "slideText" : "cellText",true).Single();
         int start=text.Text.IndexOf("م",StringComparison.Ordinal);
-        Require(start>=0,"Locate the Arabic word in the mixed cell");
+        Require(start>=0,"Locate the Arabic word in the mixed text");
         if(action=="clear") text.Select(start,"مُهندس".Length);
         else text.Select(start+1,0);
+        Console.WriteLine("Picker offsets start={0} length={1} expectedStart={2}",text.SelectionStart,text.SelectionLength,start);
         ((Button)dialog.Controls.Find("apply",true).Single()).PerformClick();
         if(action=="clear") {
             await Wait(()=>Application.OpenForms["ArabicPreview"]!=null || edited.IsCompleted,"Preview the selected marks");
             var preview=Application.OpenForms["ArabicPreview"];
+            if(preview==null) Console.WriteLine("Arabic preview result={0} state={1} error={2}",await edited,shell.ArabicCommandState,shell.LastError);
             Require(preview!=null,"Require confirmation before removing the selected mark");
+            if(slide) Require(Children(preview).OfType<TextBox>().Single().Text=="مهندس",
+                "Preview only the selected word without its damma");
             ((Button)preview.Controls.Find(confirm ? "confirm" : "cancel",true).Single()).PerformClick();
         }
         return await edited;
@@ -1540,11 +2056,11 @@ internal static class WorkspaceSmoke
         await shell.FocusTab(tab);
         Key(Keys.Home,true);
         await WaitForCalcCell(tab,0,0);
-        Require(!await EditArabicCell(shell,"clear",null,false),"Cancel cell diacritic removal");
-        Require(await EditArabicCell(shell,"clear",null,true),"Remove only the selected cell mark");
+        Require(!await EditArabicObjectText(shell,"clear",null,false),"Cancel cell diacritic removal");
+        Require(await EditArabicObjectText(shell,"clear",null,true),"Remove only the selected cell mark");
         Require(await shell.ArabicEdit("undo",null),"Undo cell text removal");
         Require(await shell.ArabicEdit("redo",null),"Redo cell text removal");
-        Require(await EditArabicCell(shell,"insert","َ",true),"Insert fatha at the chosen cell caret");
+        Require(await EditArabicObjectText(shell,"insert","َ",true),"Insert fatha at the chosen cell caret");
         string saved=Path.Combine(evidence,"arabic-cell.xlsx");
         Require(await shell.SaveDocument(tab,saved),"Publish edited Arabic cell text");
         Require(original.SequenceEqual(File.ReadAllBytes(source)),"Keep the original Arabic workbook intact");
@@ -2062,22 +2578,32 @@ internal static class WorkspaceSmoke
         await CloseTemplate(shell,shell.Current,"Close reopened refreshed pivot workbook");
     }
 
-    static async Task Mixed(Shell shell, string evidence, string fixtures)
+    static async Task CheckPresentationFormats(Shell shell,string evidence,string fixtures)
     {
-        await CheckCalcTemplate(shell,evidence,fixtures);
-        await CheckPivotCaption(shell,evidence,fixtures);
-        await CheckOpenDocumentSheet(shell,evidence,fixtures);
-        await CheckDelimitedSheets(shell,evidence,fixtures);
-        await CheckBinarySheet(shell,evidence,fixtures);
-        await CheckFeatureWorkbook(shell,evidence,fixtures);
-        await CheckChartPivotCreation(shell,evidence,fixtures);
-        await CheckSortFilterDirection(shell,evidence);
-        await CheckArabicCell(shell,evidence,fixtures);
-        await CheckSheetFormatPrints(shell,evidence,fixtures);
-        await CheckPrintLifecycle(shell,evidence,fixtures);
-        await CheckNew(shell,evidence);
-        await CheckImage(shell,evidence);
-        await CheckBilingual(shell,evidence,fixtures);
+        foreach(string extension in new[]{".odp",".otp",".potx"}) {
+            string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-slides","impress"+extension));
+            byte[] original=File.ReadAllBytes(source);
+            Require(await shell.OpenDocument(source),"Open embedded presentation " + extension + " " + shell.LastError);
+            var tab=shell.Current;
+            string expected=extension==".potx" ? ".pptx" : ".odp";
+            Require(tab.Extension==expected && !tab.HasSaveTarget && !tab.ReadOnly &&
+                Shell.IsChild(tab.Surface.Handle,tab.Child),"Open a private editable presentation " + extension);
+            string stem="presentation-" + extension.Substring(1);
+            string copy=Path.Combine(evidence,stem+expected);
+            Require(await shell.SaveDocument(tab,copy),"Publish presentation copy " + extension + " " + shell.LastError);
+            string part=expected==".pptx" ? "ppt/slides/slide1.xml" : "content.xml";
+            Require(Part(copy,part).Root.Value.Contains("Original slide"),"Saved slide retains its text " + extension);
+            await CloseTemplate(shell,tab,"Close saved presentation " + extension);
+            Require(await shell.OpenDocument(copy),"Reopen presentation copy " + extension + " " + shell.LastError);
+            Require(await shell.ExportDocument(shell.Current,Path.Combine(evidence,stem+".pdf")),
+                "Export the reopened presentation " + extension + " " + shell.LastError);
+            await CloseTemplate(shell,shell.Current,"Close reopened presentation " + extension);
+            Require(original.SequenceEqual(File.ReadAllBytes(source)),"Preserve the source presentation " + extension);
+        }
+    }
+
+    static async Task MixedCycles(Shell shell,string evidence,string fixtures,string odp,string ppt)
+    {
         var pdf = Path.Combine(evidence, "mixed.pdf");
         string writer = Path.Combine(fixtures, "writer.docx");
         Require(await shell.OpenDocument(writer), "Open source for live PDF export");
@@ -2090,7 +2616,7 @@ internal static class WorkspaceSmoke
         using (var bitmap = new Bitmap(Path.Combine(fixtures, "original.png"))) bitmap.Save(jpg, System.Drawing.Imaging.ImageFormat.Jpeg);
         File.Copy(jpg, jpeg);
         var paths = new[] { writer, Path.Combine(fixtures,"calc.xlsx"), Path.Combine(fixtures,"impress.pptx"), textFile,
-            pdf, Path.Combine(fixtures,"original.png"), jpg, jpeg };
+            pdf, Path.Combine(fixtures,"original.png"), jpg, jpeg, odp, ppt };
         using (var samples = new StreamWriter(Path.Combine(evidence, "mixed-timings.csv"))) {
             samples.WriteLine("cycle,format,open_ms,close_ms,shell_private_bytes,shell_cpu_ms");
             for (int cycle = 0; cycle < 100; cycle++) {
@@ -2114,6 +2640,33 @@ internal static class WorkspaceSmoke
                 samples.Flush();
             }
         }
+        Console.WriteLine("PASS 100 mixed open/close cycles");
+    }
+
+    static async Task Mixed(Shell shell, string evidence, string fixtures)
+    {
+        await CheckPresentationFormats(shell,evidence,fixtures);
+        await CheckSlideStructure(shell,evidence,fixtures);
+        await CheckLegacyPresentation(shell,evidence,fixtures);
+        await CheckArabicSlide(shell,evidence,fixtures,".odp");
+        await CheckArabicSlide(shell,evidence,fixtures,".pptx");
+        await CheckCalcTemplate(shell,evidence,fixtures);
+        await CheckPivotCaption(shell,evidence,fixtures);
+        await CheckOpenDocumentSheet(shell,evidence,fixtures);
+        await CheckDelimitedSheets(shell,evidence,fixtures);
+        await CheckBinarySheet(shell,evidence,fixtures);
+        await CheckFeatureWorkbook(shell,evidence,fixtures);
+        await CheckChartPivotCreation(shell,evidence,fixtures);
+        await CheckSortFilterDirection(shell,evidence);
+        await CheckArabicCell(shell,evidence,fixtures);
+        await CheckSheetFormatPrints(shell,evidence,fixtures);
+        await CheckPrintLifecycle(shell,evidence,fixtures);
+        await CheckNew(shell,evidence);
+        await CheckImage(shell,evidence);
+        await CheckBilingual(shell,evidence,fixtures);
+        await MixedCycles(shell,evidence,fixtures,Path.Combine(evidence,"slide-structure.odp"),
+            Path.Combine(evidence,"legacy-edited.ppt"));
+        string writer = Path.Combine(fixtures,"writer.docx");
         var opening = shell.OpenDocument(writer);
         var loading = shell.Current;
         Require(await shell.CloseDocument(loading) && !await opening && loading.IsDisposed, "Cancel while opening");
@@ -2149,6 +2702,448 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS 100 mixed open/close cycles, cancellation and controller-loss isolation");
     }
 
+    static async Task CheckSlideStructure(Shell shell,string evidence,string fixtures)
+    {
+        const string marker="Original slide";
+        bool startArabic=WorkspaceSettings.Read("Language","en")=="ar";
+        if(startArabic) await SetSheetTestLanguage(shell,false);
+        foreach (var suffix in new[]{".pptx",".odp"}) {
+            string source=suffix==".pptx" ? Path.Combine(fixtures,"impress.pptx") :
+                Path.GetFullPath(Path.Combine(fixtures,"..","windows-slides","impress.odp"));
+            byte[] original=File.ReadAllBytes(source);
+            Require(await shell.OpenDocument(source),"Open the slide structure fixture " + suffix);
+            var tab=shell.Current;
+            var locale=await tab.Editor.Call(new {cmd="ui_locale",tab=tab.Id});
+            Require((string)locale["locale"]=="en-US","English Impress editor locale");
+            if(suffix==".pptx") {
+                var menu=(ToolStripDropDownButton)Item(shell,"Slide tools");
+                menu.ShowDropDown();
+                var duplicate=(ToolStripMenuItem)menu.DropDownItems.Find("duplicate_slide",false).Single();
+                await Wait(()=>duplicate.Enabled,"English slide menu queries native availability");
+                Require(menu.DropDown.RightToLeft==RightToLeft.No && duplicate.AccessibleName=="Duplicate slide",
+                    "English slide tools use LTR and accessible labels");
+                Capture(shell,evidence,"slide-tools-en");
+                menu.HideDropDown();
+            }
+            Func<Task<bool[]>> read=async delegate {
+                var state=await tab.Editor.Call(new {cmd="slide_pages",tab=tab.Id});
+                return ((System.Collections.IEnumerable)state["texts"]).Cast<string>()
+                    .Select(text=>text.Contains(marker)).ToArray();
+            };
+            Require((await read()).SequenceEqual(new[]{true}),"Initial slide text");
+            string[] steps={"insert_slide","move_slide_up","move_slide_down","delete_slide","duplicate_slide","undo","redo"};
+            bool[][] expected={new[]{true,false},new[]{false,true},new[]{true,false},new[]{true},
+                new[]{true,true},new[]{true},new[]{true,true}};
+            for(int index=0;index<steps.Length;index++) {
+                await ClickFormattingCommand(shell,tab,"slideFormatting",steps[index]);
+                Require((await read()).SequenceEqual(expected[index]),"Native slide order after " + steps[index] + " " + suffix);
+            }
+            await ClickFormattingCommand(shell,tab,"slideFormatting","slide_notes");
+            await ClickFormattingCommand(shell,tab,"slideFormatting","normal_slides");
+            await CheckSlideNotes(shell,tab);
+            await CheckSlideShow(shell,tab,evidence,"slide-show-edited-"+suffix.Substring(1));
+            await CheckNativeNotes(tab,PresenterCue,"after Escape "+suffix);
+            await ClickFormattingCommand(shell,tab,"slideFormatting","slide_title_layout");
+            await AddOfficePicture(shell,tab,evidence,"slide-"+suffix.Substring(1),
+                ()=>ClickFormattingCommand(shell,tab,"slideFormatting","slide_picture"));
+            string recovered=await CapturePresentationRecovery(shell,tab,evidence,"slide-recovery"+suffix);
+            if (suffix==".pptx") {
+                foreach (var slide in new[]{"slide1.xml","slide2.xml"})
+                    Require(Part(recovered,"ppt/slides/"+slide).Root.Value.Contains(marker),"Recover each PPTX slide");
+            } else {
+                Require(Part(recovered,"content.xml").Descendants().Count(node=>node.Name.LocalName=="page" &&
+                    node.Value.Contains(marker))==2,"Recover both ODP slides");
+            }
+            string output=Path.Combine(evidence,"slide-structure"+suffix);
+            Require(await shell.SaveDocument(tab,output),"Publish reordered presentation " + suffix);
+            using(var package=ZipFile.OpenRead(output)) {
+                string prefix=suffix==".pptx" ? "ppt/media/" : "Pictures/";
+                Require(package.Entries.Where(entry=>entry.FullName.StartsWith(prefix,StringComparison.Ordinal) &&
+                    entry.Name.EndsWith(".png",StringComparison.OrdinalIgnoreCase)).Any(entry=>{
+                        using(var stream=entry.Open())
+                        using(var image=new Bitmap(stream)) {
+                            return image.Size==new Size(50,30) &&
+                                image.GetPixel(8,8).ToArgb()==Color.FromArgb(210,85,64).ToArgb();
+                        }
+                    }),"Independent decode finds the embedded picture unchanged " + suffix);
+            }
+            await CloseTemplate(shell,tab,"Close edited presentation " + suffix);
+            Require(await shell.OpenDocument(output),"Reopen reordered presentation " + suffix);
+            tab=shell.Current;
+            Require((await read()).SequenceEqual(new[]{true,true}),"Reopened presentation preserves both slides " + suffix);
+            await CheckNativeNotes(tab,PresenterCue,"after reopening "+suffix);
+            if(suffix==".pptx") await CheckSlideShow(shell,tab,evidence,"slide-show");
+            await CloseTemplate(shell,tab,"Close reopened presentation " + suffix);
+            Require(original.SequenceEqual(File.ReadAllBytes(source)),"Preserve the original presentation " + suffix);
+        }
+        if(startArabic) await SetSheetTestLanguage(shell,true);
+    }
+
+    static async Task<string> CapturePresentationRecovery(Shell shell,DocumentTab tab,string evidence,string filename)
+    {
+        await Wait(()=>tab.Dirty,"Presentation has unsaved edits before recovery");
+        string checkpoint=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MoDocs","Recovery",tab.RecoveryId+Path.GetExtension(filename)+".recovery");
+        await shell.CheckpointEdits();
+        await Wait(()=>File.Exists(checkpoint) && !tab.Busy,"Write the protected presentation checkpoint " + filename);
+        byte[] content=ProtectedData.Unprotect(File.ReadAllBytes(checkpoint),null,DataProtectionScope.CurrentUser);
+        string snapshot=Path.Combine(evidence,filename);
+        File.WriteAllBytes(snapshot,content);
+        Require(tab.Dirty && !tab.HasSaveTarget,"Recovery keeps edits dirty and preserves the original save target");
+        return snapshot;
+    }
+
+    const string PresenterCue="Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي";
+
+    static async Task CheckNativeNotes(DocumentTab tab,string expected,string step)
+    {
+        var state=await tab.Editor.Call(new {cmd="slide_pages",tab=tab.Id});
+        var notes=((System.Collections.IEnumerable)state["notes"]).Cast<string>().ToArray();
+        var empty=((System.Collections.IEnumerable)state["empty_notes"]).Cast<object>().ToArray();
+        Require(notes.SequenceEqual(new[]{"",expected}) && empty.SequenceEqual(new object[]{true,expected==""}),
+            "Native notes on original and duplicated slides "+step+" "+tab.Extension);
+    }
+
+    static async Task CheckSlideNotes(Shell shell,DocumentTab tab)
+    {
+        await CheckNativeNotes(tab,"","before adding");
+        var opened=new TaskCompletionSource<bool>();
+        shell.BeginInvoke((Action)(async delegate {
+            try {
+                await ClickFormattingCommand(shell,tab,"slideFormatting","slide_add_notes");
+                opened.TrySetResult(true);
+            } catch(Exception error) { opened.TrySetException(error); }
+        }));
+        await Wait(()=>Application.OpenForms["PresenterNotes"]!=null || opened.Task.IsCompleted,"Open actual presenter notes dialog");
+        var dialog=Application.OpenForms["PresenterNotes"];
+        if(dialog==null && opened.Task.IsCompleted) await opened.Task;
+        Require(dialog!=null,"Add notes to the current slide " + tab.Extension + " " + shell.LastError);
+        var text=(TextBox)dialog.Controls.Find("notes",true).Single();
+        text.Text=PresenterCue.Replace("\n",Environment.NewLine);
+        ((Button)dialog.Controls.Find("insert",true).Single()).PerformClick();
+        await opened.Task;
+        Require(shell.LastError==null,"Add bilingual presenter notes " + shell.LastError);
+        await CheckNativeNotes(tab,PresenterCue,"after adding");
+        await ClickFormattingCommand(shell,tab,"slideFormatting","undo");
+        var menu=(ToolStripDropDownButton)Item(shell,"Slide tools");
+        menu.ShowDropDown();
+        var add=(ToolStripMenuItem)menu.DropDownItems.Find("slide_add_notes",false).Single();
+        await Wait(()=>add.Enabled,"Undo restores the empty native notes placeholder");
+        menu.HideDropDown();
+        await CheckNativeNotes(tab,"","after undo");
+        await ClickFormattingCommand(shell,tab,"slideFormatting","redo");
+        await CheckNativeNotes(tab,PresenterCue,"after redo");
+    }
+
+    static async Task CheckSlideShow(Shell shell,DocumentTab tab,string evidence,string capture)
+    {
+        var menu=Children(shell).OfType<ToolStrip>().SelectMany(bar=>bar.Items.OfType<ToolStripDropDownButton>())
+            .Single(item=>item.Name=="slideFormatting");
+        menu.ShowDropDown();
+        var show=(ToolStripMenuItem)menu.DropDownItems.Find("slide_show",false).Single();
+        await Wait(()=>show.Enabled,"Enable native slideshow from the first slide");
+        show.PerformClick();
+        menu.HideDropDown();
+        await WaitForSlideShow(tab,true);
+        uint engine;
+        GetWindowThreadProcessId(tab.Child,out engine);
+        await Wait(()=>{
+            uint foreground;
+            GetWindowThreadProcessId(GetForegroundWindow(),out foreground);
+            return foreground==engine;
+        },"Focus the actual native slideshow");
+        Capture(shell,evidence,capture);
+        Key(Keys.Escape);
+        await WaitForSlideShow(tab,false);
+        await shell.FocusTab(tab);
+        await Wait(()=>NativeKeyboard.EditorFocused(tab),"Return to the embedded slide editor");
+    }
+
+    static async Task WaitForSlideShow(DocumentTab tab,bool running)
+    {
+        var clock=Stopwatch.StartNew();
+        do {
+            var state=await tab.Editor.Call(new {cmd="slide_show_running",tab=tab.Id});
+            if((bool)state["running"]==running) return;
+            await Task.Delay(40);
+        } while(clock.ElapsedMilliseconds<12000);
+        throw new InvalidOperationException("Native slideshow did not reach running=" + running);
+    }
+
+    static async Task CheckLegacyPresentation(Shell shell,string evidence,string fixtures)
+    {
+        string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-slides","legacy-text.ppt"));
+        byte[] original=File.ReadAllBytes(source);
+        Require(await shell.OpenDocument(source),"Open a bounded PowerPoint 97–2003 deck " + shell.LastError);
+        var tab=shell.Current;
+        Require(tab.Extension==".ppt" && !tab.HasSaveTarget && !tab.ReadOnly &&
+            Shell.IsChild(tab.Surface.Handle,tab.Child),"Legacy presentation embeds as an editable deck");
+        await ClickFormattingCommand(shell,tab,"slideFormatting","duplicate_slide");
+        string recovered=await CapturePresentationRecovery(shell,tab,evidence,"legacy-recovery.pptx");
+        string checkpoint=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MoDocs","Recovery",tab.RecoveryId+".pptx.recovery");
+        string path=Path.Combine(evidence,"legacy-edited.ppt");
+        Require(await shell.SaveDocument(tab,path),"Publish edited binary presentation " + shell.LastError);
+        await CloseTemplate(shell,tab,"Close edited binary presentation");
+        Require(!File.Exists(checkpoint),"A clean close removes the legacy recovery checkpoint");
+        Require(await shell.OpenDocument(path),"Reopen edited binary presentation " + shell.LastError);
+        tab=shell.Current;
+        string rich=Path.Combine(evidence,"legacy-reopened.pptx");
+        Require(await shell.SaveDocument(tab,rich,"save_copy"),"Publish a rich copy of the reopened legacy presentation");
+        foreach(string presentation in new[]{rich,recovered}) {
+            for(int index=1;index<=2;index++) {
+                string text=Part(presentation,"ppt/slides/slide"+index+".xml").Root.Value;
+                Require(text.Contains("Mo Slides legacy") && text.Contains("عرض قديم"),
+                    "Binary slide preserves its bilingual text in " + Path.GetFileName(presentation));
+            }
+        }
+        Require(await shell.ExportDocument(tab,Path.Combine(evidence,"legacy-reopened.pdf")),"Live legacy presentation PDF export");
+        await CloseTemplate(shell,tab,"Close reopened legacy presentation");
+        Require(original.SequenceEqual(File.ReadAllBytes(source)),"Preserve the original legacy presentation");
+    }
+
+    static async Task<string> RunNativeModelProbe(DocumentTab tab,string fixtures,string scriptName,string argument)
+    {
+        string program=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime","program");
+        string home=Directory.GetDirectories(program,"python-core-*").Single();
+        uint pid;
+        GetWindowThreadProcessId(tab.Child,out pid);
+        var pipePattern=new System.Text.RegularExpressions.Regex(@"--accept=pipe,name=(modocs_edit_[a-f0-9]{32});urp");
+        string pipe=null;
+        // Windows can leave the --accept argument on the soffice launcher.
+        // Only inspect the actual child-window owner and its packaged launcher.
+        for(int i=0;i<2;i++) {
+            using(var proc=new System.Management.ManagementObject("Win32_Process.Handle=\""+pid+"\"")) {
+                string binary=(string)proc["ExecutablePath"];
+                Require(String.Equals(Path.GetDirectoryName(binary),program,StringComparison.OrdinalIgnoreCase)
+                    && (Path.GetFileName(binary).Equals("soffice.bin",StringComparison.OrdinalIgnoreCase)
+                    || Path.GetFileName(binary).Equals("soffice.exe",StringComparison.OrdinalIgnoreCase)),"Identify the packaged Office process");
+                var match=pipePattern.Match((string)proc["CommandLine"]);
+                if(match.Success) { pipe=match.Groups[1].Value;break; }
+                pid=(uint)proc["ParentProcessId"];
+            }
+        }
+        Require(pipe!=null,"Locate the selected embedded Office connection");
+        string script=Path.GetFullPath(Path.Combine(fixtures,"..","..","..","src","windows","shell","test","workspace",scriptName));
+        var start=new ProcessStartInfo(Path.Combine(home,"bin","python.exe"),
+            "-B -s \""+script+"\" "+pipe+" "+tab.Id+" \""+argument+"\"") {
+            WorkingDirectory=program,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        start.EnvironmentVariables["PATH"]=program+";"+start.EnvironmentVariables["PATH"];
+        start.EnvironmentVariables["PYTHONHOME"]=home;
+        start.EnvironmentVariables["PYTHONPATH"]=program;
+        start.EnvironmentVariables["UNO_PATH"]=program;
+        start.EnvironmentVariables["URE_BOOTSTRAP"]="vnd.sun.star.pathname:"+Path.Combine(program,"fundamental.ini");
+        start.EnvironmentVariables["PYTHONIOENCODING"]="utf-8";
+        using(var probe=Process.Start(start)) {
+            var output=probe.StandardOutput.ReadToEndAsync();
+            var error=probe.StandardError.ReadToEndAsync();
+            try { await Wait(()=>probe.HasExited,"Complete the native model probe",30000); }
+            finally { if(!probe.HasExited) probe.Kill(); }
+            Console.Error.Write(await error);
+            Require(probe.ExitCode==0,"Native model probe "+scriptName);
+            return await output;
+        }
+    }
+
+    static async Task NativeSlideControl(DocumentTab tab,string fixtures,string operation) {
+        Console.Write(await RunNativeModelProbe(tab,fixtures,"slide_native_control.py",operation));
+    }
+
+    static async Task CheckArabicCloseCase(Shell shell,string evidence,string fixtures,string phase)
+    {
+        const string original="A🟦 مُهندس ۖ سَ",cleared="A🟦 مهندس ۖ سَ",final="A🟦 مَهندس ۖ سَ";
+        Console.WriteLine("{0}: Arabic startup, standard memory, Windows build {1}, x64={2}",
+            phase,Environment.OSVersion.Version,Environment.Is64BitProcess);
+        if(phase=="slide-case-readback") {
+            foreach(string name in new[]{"a","b","c"}) {
+                string output=Path.Combine(evidence,"..","slide-case-"+name,"result.odp");
+                Require(await shell.OpenDocument(Path.GetFullPath(output)),"Reopen case "+name);
+                var state=await shell.Current.Editor.Call(new {cmd="slide_pages",tab=shell.Current.Id});
+                var pages=((System.Collections.IEnumerable)state["texts"]).Cast<string>().ToArray();
+                string expected=name=="a" ? original : final;
+                Require(pages.Length==1 && pages[0].Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)
+                    .SequenceEqual(new[]{expected}),"Read the exact reopened shape text for case "+name);
+                Console.WriteLine("Case {0}: reopened ODP and verified the full text",name);
+                await CloseTemplate(shell,shell.Current,"Close readback "+name);
+            }
+            return;
+        }
+        string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-slides","arabic-input.odp"));
+        byte[] input=File.ReadAllBytes(source);
+        Require(await shell.OpenDocument(source),"Open the common test ODP");
+        var tab=shell.Current;
+        var locale=await tab.Editor.Call(new {cmd="ui_locale",tab=tab.Id});
+        Require((string)locale["locale"]=="ar","Use the same Arabic Impress locale");
+        await shell.FocusTab(tab);
+        await Wait(()=>NativeKeyboard.EditorFocused(tab),"Focus the common test ODP");
+        await SelectArabicSlideShape(tab,original);
+        bool edit=phase!="slide-case-a",native=phase=="slide-case-c";
+        if(edit) {
+            Require(!await EditArabicObjectText(shell,"clear",null,false,true),"Cancel preview");
+            await CheckSelectedSlideText(tab,original,"Cancelled preview preserves all text");
+            if(native) await NativeSlideControl(tab,fixtures,"clear");
+            else Require(await EditArabicObjectText(shell,"clear",null,true,true),"Confirm scoped removal");
+            await CheckSelectedSlideText(tab,cleared,"Clear only the selected damma");
+            Require(await shell.ArabicEdit("undo",null),"Undo the selected edit");
+            await CheckSelectedSlideText(tab,original,"Undo restored the full source text");
+            Require(await shell.ArabicEdit("redo",null),"Redo the selected edit");
+            await CheckSelectedSlideText(tab,cleared,"Redo removed only the selected damma");
+            if(native) await NativeSlideControl(tab,fixtures,"insert");
+            else Require(await EditArabicObjectText(shell,"insert","َ",true,true),"Insert at the selected caret");
+        }
+        await CheckSelectedSlideText(tab,edit ? final : original,"Verify exact final live text");
+        string result=Path.Combine(evidence,"result.odp");
+        Require(await shell.SaveDocument(tab,result),"Save the comparison result");
+        Require(Part(result,"content.xml").Descendants().Any(n=>n.Name.LocalName=="p" && n.Value==(edit ? final : original)),
+            "Verify exact independently saved text");
+        Require(input.SequenceEqual(File.ReadAllBytes(source)),"Original test ODP bytes preserved");
+        uint enginePid;
+        GetWindowThreadProcessId(tab.Child,out enginePid);
+        using(var engine=Process.GetProcessById((int)enginePid)) {
+            var handle=engine.Handle;
+            try { await CloseTemplate(shell,tab,"Close "+phase); }
+            finally {
+                Console.WriteLine("{0}: engine PID={1} exited={2} exitCode={3}",phase,enginePid,
+                    engine.HasExited,engine.HasExited ? engine.ExitCode.ToString("X8") : "running");
+            }
+        }
+    }
+
+    static async Task CheckArabicSlide(Shell shell,string evidence,string fixtures,string extension)
+    {
+        string source=Path.GetFullPath(Path.Combine(fixtures,"..","windows-slides","arabic-input"+extension));
+        byte[] original=File.ReadAllBytes(source);
+        bool startArabic=WorkspaceSettings.Read("Language","en")=="ar";
+        if(!startArabic) await SetSheetTestLanguage(shell,true);
+        Require(await shell.OpenDocument(source),"Open bilingual slide shape " + shell.LastError);
+        var tab=shell.Current;
+        var locale=await tab.Editor.Call(new {cmd="ui_locale",tab=tab.Id});
+        Require((string)locale["locale"]=="ar","Arabic Impress editor locale");
+        await shell.FocusTab(tab);
+        await Wait(()=>NativeKeyboard.EditorFocused(tab),"Focus the embedded Impress editor");
+        const string originalText="A🟦 مُهندس ۖ سَ",clearedText="A🟦 مهندس ۖ سَ",finalText="A🟦 مَهندس ۖ سَ";
+        await SelectArabicSlideShape(tab,originalText);
+        Capture(shell,evidence,"slide-arabic-selected");
+        Require(!await EditArabicObjectText(shell,"clear",null,false,true),"Cancel slide diacritic removal");
+        await CheckSelectedSlideText(tab,originalText,"Cancellation preserves the full original text");
+        Require(await EditArabicObjectText(shell,"clear",null,true,true),"Clear only the selected slide mark");
+        await CheckSelectedSlideText(tab,clearedText,"Confirmation removes only the selected damma");
+        Require(await ClickSlideArabicCommand(shell,"undo"),"Undo Mo Arabic slide text");
+        await CheckSelectedSlideText(tab,originalText,"Undo restores the selected damma");
+        Require(await ClickSlideArabicCommand(shell,"redo"),"Redo Mo Arabic slide text");
+        await CheckSelectedSlideText(tab,clearedText,"Redo removes only that damma");
+        Require(await EditArabicObjectText(shell,"insert","َ",true,true),"Insert at the chosen slide caret");
+        var menu=(ToolStripDropDownButton)Item(shell,"أدوات الشرائح");
+        menu.ShowDropDown();
+        var duplicate=(ToolStripMenuItem)menu.DropDownItems.Find("duplicate_slide",false).Single();
+        await Wait(()=>duplicate.Enabled,"Read native slide tool availability");
+        Require(menu.DropDown.RightToLeft==RightToLeft.Yes && duplicate.AccessibleName=="تكرار الشريحة",
+            "Arabic slide menu and accessible name");
+        Capture(shell,evidence,"slide-tools-ar");
+        menu.HideDropDown();
+        string output=Path.Combine(evidence,"arabic-slide"+extension);
+        Require(await shell.SaveDocument(tab,output),"Save scoped slide text " + shell.LastError);
+        CheckSavedArabicSlide(source,output,extension,finalText);
+        await CloseTemplate(shell,tab,"Close edited Arabic slide " + extension);
+        Require(await shell.OpenDocument(output),"Reopen Arabic slide " + extension);
+        var reopened=shell.Current;
+        var state=await reopened.Editor.Call(new {cmd="slide_pages",tab=reopened.Id});
+        var texts=((System.Collections.IEnumerable)state["texts"]).Cast<string>().ToArray();
+        Require(texts.Length==1 && texts[0].Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)
+            .SequenceEqual(new[]{finalText}),"Read the exact reopened Arabic slide text " + extension);
+        if(extension==".odp") await CheckSlidePrinting(shell,reopened,evidence);
+        await CloseTemplate(shell,reopened,"Close reopened Arabic slide " + extension);
+        Require(original.SequenceEqual(File.ReadAllBytes(source)),"Preserve the original bilingual presentation " + extension);
+        Console.WriteLine("PASS Mo Arabic toolbar, undo/redo, saved formatting, close and exact native reopen: " + extension);
+        if(!startArabic) await SetSheetTestLanguage(shell,false);
+    }
+
+    static void CheckSavedArabicSlide(string source,string output,string extension,string expected)
+    {
+        bool odp=extension==".odp";
+        var content=Part(output,odp ? "content.xml" : "ppt/slides/slide1.xml");
+        var paragraph=content.Descendants().Single(node=>node.Name.LocalName=="p" && node.Value==expected);
+        var prefix=paragraph.Elements().First();
+        if(!odp) {
+            foreach(string path in new[]{source,output}) {
+                var run=Part(path,"ppt/slides/slide1.xml").Descendants()
+                    .Single(node=>node.Name.LocalName=="r" && node.Value=="A");
+                Require(run.Descendants().Any(node=>node.Name.LocalName=="srgbClr" && (string)node.Attribute("val")=="157030")
+                    && run.Descendants().Any(node=>node.Name.LocalName=="latin" && (string)node.Attribute("typeface")=="Arial"),
+                    "Preserve the colored Arial prefix run in PPTX");
+            }
+            return;
+        }
+        string style=(string)prefix.Attributes().Single(attribute=>attribute.Name.LocalName=="style-name");
+        Require(prefix.Value=="A" && content.Descendants().Any(node=>node.Name.LocalName=="style" &&
+            node.Attributes().Any(attribute=>attribute.Name.LocalName=="name" && attribute.Value==style) &&
+            node.Elements().Any(properties=>properties.Attributes().Any(attribute=>attribute.Name.LocalName=="color" &&
+                attribute.Value.Equals("#157030",StringComparison.OrdinalIgnoreCase)))),
+            "Preserve the original colored prefix run in ODP");
+        Func<string,string[]> standardFonts=path=>Part(path,"styles.xml").Descendants()
+            .Single(node=>node.Name.LocalName=="style" &&
+                node.Attributes().Any(attribute=>attribute.Name.LocalName=="name" && attribute.Value=="standard"))
+            .Elements().Single(node=>node.Name.LocalName=="text-properties").Attributes()
+            .Where(attribute=>new[]{"font-name","font-name-asian","font-name-complex"}.Contains(attribute.Name.LocalName))
+            .OrderBy(attribute=>attribute.Name.LocalName).Select(attribute=>attribute.Value).ToArray();
+        string[] fonts=standardFonts(source);
+        Require(fonts.Length==3 && fonts.SequenceEqual(standardFonts(output)),"Preserve the three ODP script fonts");
+    }
+
+    static async Task CheckSelectedSlideText(DocumentTab tab,string expected,string message)
+    {
+        var selected=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action="slide_prepare"});
+        Require((string)selected["state"]=="text" && (string)selected["text"]==expected,message);
+    }
+
+    static async Task SelectArabicSlideShape(DocumentTab tab,string expected)
+    {
+        Key(Keys.Escape);
+        // The fixture also has two editable layout placeholders. Tab cycles
+        // through native drawing objects. Read after the Windows input queue
+        // settles and let a delayed first press finish a second circuit.
+        await Task.Delay(60);
+        for(int index=0;index<6;index++) {
+            Require(NativeKeyboard.EditorFocused(tab),"Impress owns the keyboard during shape navigation");
+            Key(Keys.Tab);
+            await Task.Delay(60);
+            var selected=await tab.Editor.Call(new {cmd="arabic",tab=tab.Id,action="slide_prepare"});
+            if((string)selected["state"]=="text" && (string)selected["text"]==expected) return;
+        }
+        throw new InvalidOperationException("Tab navigation did not select the exact bilingual slide shape");
+    }
+
+    static async Task CheckSlidePrinting(Shell shell,DocumentTab tab,string evidence)
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(evidence,"slide-print")).FullName;
+        Require(await shell.ExportDocument(tab,Path.Combine(folder,"export.pdf")),"Export Arabic slide PDF " + shell.LastError);
+        var preview=shell.PrintTab(tab,true);
+        IntPtr window=IntPtr.Zero;
+        await Wait(()=>{
+            window=VisibleHelperWindow(tab.PrintProcess,null,"معاينة الطباعة");
+            return window!=IntPtr.Zero || preview.IsCompleted;
+        },"Show the actual localized slide print preview",45000);
+        Require(window!=IntPtr.Zero,"Arabic slide print preview window");
+        await Wait(()=>PreviewShowsPaper(window,landscape:true),"Render the landscape slide preview",15000);
+        Capture(shell,evidence,"slide-print-preview-ar");
+        Require(PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero),"Close the actual slide print preview");
+        await Wait(()=>preview.IsCompleted,"Slide preview dismissed");
+        await preview;
+        Require(shell.DiagnosticReport.Contains("print-preview completed"),"Native preview completed");
+
+        var original=shell.PrintLauncher;
+        try {
+            shell.PrintLauncher=(path,isPreview)=>new ProcessStartInfo(Application.ExecutablePath,"virtual-printer \""+path+"\"") {
+                WorkingDirectory=folder,UseShellExecute=false,RedirectStandardInput=true
+            };
+            await shell.PrintTab(tab,false);
+            Require(File.Exists(Path.Combine(folder,"calc-print-output.pdf")) &&
+                shell.DiagnosticReport.Contains("print completed"),"Print the slide through the real Windows virtual driver");
+        } finally {shell.PrintLauncher=original;}
+    }
+
     [STAThread] static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "stalled-printer") { System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); return 1; }
@@ -2172,8 +3167,18 @@ internal static class WorkspaceSmoke
             }
             return 0;
         }
+        if (args[0].StartsWith("language-",StringComparison.Ordinal))
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args[0]=="language-en" || args[0]=="language-ar") {
+            WorkspaceSettings.Write("Language",args[0]=="language-ar" ? "ar" : "en");
+            WorkspaceSettings.Write("TabLayout","horizontal");
+            WorkspaceSettings.Write("NavigationPanel","off");
+            WorkspaceSettings.Write("PropertiesPanel","off");
+            WorkspaceSettings.Write("CompactRibbon","off");
+            WorkspaceSettings.Write("RememberWorkspace","off");
+        }
         if (args[0]=="tab-layout") {
             string startupLanguage=Environment.GetEnvironmentVariable("MODOCS_TAB_START_LANGUAGE");
             string startupPalette=Environment.GetEnvironmentVariable("MODOCS_TAB_START_PALETTE");
@@ -2203,7 +3208,11 @@ internal static class WorkspaceSmoke
         var activated = new List<Uri>();
         string writerMemory=args[0].StartsWith("writer-",StringComparison.Ordinal)
             ? Environment.GetEnvironmentVariable("MODOCS_WRITER_TEST_MEMORY") : null;
-        var shell = new Shell(uri => activated.Add(uri),writerMemory);
+        bool slideComparison=args[0].StartsWith("slide-case-",StringComparison.Ordinal);
+        if(slideComparison) WorkspaceSettings.Write("Language","ar");
+        if (args[0].StartsWith("language-",StringComparison.Ordinal))
+            writerMemory=Environment.GetEnvironmentVariable("MODOCS_R10_LANGUAGE_MEMORY");
+        var shell = new Shell(uri => activated.Add(uri),slideComparison ? "standard" : writerMemory);
         Process exitPrinter = null;
         Task exitPrint = null;
         var shutdown = new Stopwatch();
@@ -2237,6 +3246,23 @@ internal static class WorkspaceSmoke
                         await CloseTemplate(shell, shell.Current, "Immediate close " + (i + 1));
                     }
                     Console.WriteLine("PASS {0} immediate reopen/close cycles in {1}", cycles, args[0]);
+                } else if (args[0].StartsWith("writer-legacy-",StringComparison.Ordinal)) {
+                    if (args[0]=="writer-legacy-after-mixed") {
+                        var mixed=Directory.CreateDirectory(Path.Combine(args[1],"mixed")).FullName;
+                        string slides=Path.Combine(args[2],"..","windows-slides");
+                        await MixedCycles(shell,mixed,args[2],Path.GetFullPath(Path.Combine(slides,"impress.odp")),
+                            Path.GetFullPath(Path.Combine(slides,"legacy-text.ppt")));
+                    }
+                    await SetOptions(shell,false,true,false,false);
+                    var formats=args[0]=="writer-legacy-after-mixed" ? new[]{"rtf","doc"} :
+                        new[]{args[0].Split('-')[2]};
+                    var failures=new List<string>();
+                    foreach(string format in formats) {
+                        var folder=Directory.CreateDirectory(Path.Combine(args[1],format)).FullName;
+                        try { await CheckLegacyWriterStages(shell,folder,args[2],format); }
+                        catch(Exception ex) { failures.Add(format+": "+ex.Message); }
+                    }
+                    Require(failures.Count==0,String.Join(Environment.NewLine,failures));
                 } else if (args[0].StartsWith("writer-",StringComparison.Ordinal)) {
                     await SetOptions(shell,false,true,false,false);
                     if(args[0]=="writer-odt") await CheckOdt(shell,args[1]);
@@ -2257,6 +3283,25 @@ internal static class WorkspaceSmoke
                     await CheckChartPivotCreation(shell,args[1],args[2]);
                     await CheckSortFilterDirection(shell,args[1]);
                     await CheckArabicCell(shell,args[1],args[2]);
+                }
+                else if (args[0].StartsWith("web-",StringComparison.Ordinal)) await CheckWriterWebRecovery(shell,args[1],args[2],args[0]);
+                else if (args[0].StartsWith("slide-case-",StringComparison.Ordinal)) await CheckArabicCloseCase(shell,args[1],args[2],args[0]);
+                else if (args[0] == "slide-arabic" || args[0] == "slide-arabic-pptx")
+                    await CheckArabicSlide(shell,args[1],args[2],args[0]=="slide-arabic" ? ".odp" : ".pptx");
+                else if (args[0] == "slide-close") {
+                    await CheckPresentationFormats(shell,args[1],args[2]);
+                    await CheckSlideStructure(shell,args[1],args[2]);
+                    Console.WriteLine("PASS native presentation teardown with presenter notes and slideshow");
+                }
+                else if (args[0]=="language-en" || args[0]=="language-ar")
+                    await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
+                else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {
+                    bool rtl=args[0]=="language-restart-ar";
+                    CheckPublisherFooter(shell,rtl);
+                    var language=FindLanguageButton(shell);
+                    Require(language!=null && language.Text==WorkspaceText.Get("العربية",rtl),"Restart retains the selected language");
+                    Capture(shell,args[1],"restarted-language");
+                    Console.WriteLine("PASS persisted language after restart: "+(rtl ? "ar" : "en"));
                 }
                 else if (args[0] == "tab-layout") await CheckTabLayoutAfterLocaleSwitch(shell,args[1],args[2]);
                 else if (args[0] == "workspace") await Exercise(shell, args[1]);

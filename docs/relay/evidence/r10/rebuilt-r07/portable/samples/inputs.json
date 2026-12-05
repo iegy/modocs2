@@ -1,0 +1,14 @@
+[
+  {
+    "Path": "D:\\a\\modocs\\modocs\\tests\\fixtures\\windows-engine\\writer.docx",
+    "Hash": "86985EA0027C52B92616C8548FE61212E92033DA23D556FF5DF1649D83BF7A85"
+  },
+  {
+    "Path": "D:\\a\\_temp\\r07\\packages\\MoDocs-portable-x64.zip",
+    "Hash": "8265BEAD86AFEAC59C23D6AEAB8C603B901C5CB89353D129FB8413C75E61C873"
+  },
+  {
+    "Path": "D:\\a\\_temp\\candidate\\MoDocs-portable-x64.zip",
+    "Hash": "D2CAA48DFD1FCFBA0C9853E9356EF9B2E2ED3B0753A8387A343F9B8B6080D8C0"
+  }
+]

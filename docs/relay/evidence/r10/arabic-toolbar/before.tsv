@@ -1,0 +1,26 @@
+swriter	private:resource/toolbar/textobjectbar	62
+MISSING	swriter	.uno:StyleNewByExample	Label	New Style from Selection
+MISSING	swriter	.uno:StartPara	Label	Start
+MISSING	swriter	.uno:StartPara	TooltipLabel	Align Start
+MISSING	swriter	.uno:EndPara	Label	End
+MISSING	swriter	.uno:EndPara	TooltipLabel	Align End
+scalc	private:resource/toolbar/formatobjectbar	62
+simpress	private:resource/toolbar/commontaskbar	18
+simpress	private:resource/toolbar/toolbar	50
+MISSING	simpress	.uno:ZoomMode	Label	Zoom & Pan
+MISSING	simpress	.uno:ZoomMode	TooltipLabel	Zoom & Pan (Ctrl to Zoom Out, Shift to Pan)
+MISSING	simpress	.uno:Line	TooltipLabel	Insert Line (double click for multi-selection)
+MISSING	simpress	.uno:BasicShapes.rectangle	TooltipLabel	Rectangle (double click for multi-selection)
+MISSING	simpress	.uno:BasicShapes.ellipse	TooltipLabel	Ellipse (double click for multi-selection)
+MISSING	simpress	.uno:ArrowsToolbox	TooltipLabel	Lines and Arrows (double click for multi-selection)
+MISSING	simpress	.uno:LineToolbox	TooltipLabel	Curves and Polygons (double click for multi-selection)
+MISSING	simpress	.uno:ConnectorToolbox	Label	Connectors
+MISSING	simpress	.uno:ConnectorToolbox	TooltipLabel	Connectors (double click for multi-selection)
+MISSING	simpress	.uno:BasicShapes	TooltipLabel	Basic Shapes (double click for multi-selection)
+MISSING	simpress	.uno:SymbolShapes	TooltipLabel	Symbol Shapes (double click for multi-selection)
+MISSING	simpress	.uno:ArrowShapes	TooltipLabel	Block Arrows (double click for multi-selection)
+MISSING	simpress	.uno:FlowChartShapes	TooltipLabel	Flowchart (double click for multi-selection)
+MISSING	simpress	.uno:CalloutShapes	TooltipLabel	Callout Shapes (double click for multi-selection)
+MISSING	simpress	.uno:StarShapes	TooltipLabel	Stars and Banners (double click for multi-selection)
+MISSING	simpress	.uno:Objects3DToolbox	TooltipLabel	3D Objects (double click for multi-selection)
+MISSING	simpress	.uno:ToggleObjectBezierMode	Label	Toggle Point Edit Mode

@@ -10,11 +10,13 @@ from office_input import check_package
 from delimited import SEPARATORS, read_rows
 
 FORMATS = {".docx": "Office Open XML Text", ".xlsx": "Calc MS Excel 2007 XML",
-           ".pptx": "Impress MS PowerPoint 2007 XML", ".txt": "Text (encoded)",
+           ".pptx": "Impress MS PowerPoint 2007 XML", ".odp": "impress8", ".ppt": "MS PowerPoint 97", ".txt": "Text (encoded)",
            ".xls": "MS Excel 97", ".ods": "calc8", ".odt": "writer8", ".rtf": "Rich Text Format", ".doc": "MS Word 97"}
 WRITER_TEMPLATES = {".dotx": ("Office Open XML Text Template", ".docx"), ".ott": ("writer8_template", ".odt")}
 OFFICE_TEMPLATES = {**WRITER_TEMPLATES, ".xltx": ("Calc MS Excel 2007 XML Template", ".xlsx"),
-                   ".ots": ("calc8_template", ".ods")}
+                   ".ots": ("calc8_template", ".ods"),
+                   ".potx": ("Impress MS PowerPoint 2007 XML Template", ".pptx"),
+                   ".otp": ("impress8_template", ".odp")}
 VIEW_ONLY = {".pdf", ".png", ".jpg", ".jpeg"}
 DOCUMENT_PATHS = FORMATS.keys() | OFFICE_TEMPLATES.keys() | VIEW_ONLY | SEPARATORS.keys()
 MAX_BYTES = 100 * 1024**2
@@ -59,12 +61,15 @@ def snapshot(source, session):
 
 
 def validate_editable(path):
-    if path.suffix in (".odt", ".ott", ".ods", ".ots"):
+    if path.suffix in (".odt", ".ott", ".ods", ".ots", ".odp", ".otp"):
         from writer_input import check_odf
         check_odf(path)
     elif path.suffix == ".xls":
         from binary_sheet import check_xls
         check_xls(path)
+    elif path.suffix == ".ppt":
+        from binary_slides import check_ppt
+        check_ppt(path)
     elif path.suffix == ".rtf":
         from writer_input import check_rtf
         check_rtf(path)

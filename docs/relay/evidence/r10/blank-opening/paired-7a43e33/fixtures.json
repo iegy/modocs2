@@ -1,0 +1,14 @@
+[
+  {
+    "Path": "D:\\a\\_temp\\r10-opening\\evidence\\fixtures\\blank.docx",
+    "Hash": "2ED4EEA55AEFE52DD0B503DF66D3E83AD9430D4834C8F632B0AB65E308A1BE50"
+  },
+  {
+    "Path": "D:\\a\\_temp\\r10-opening\\evidence\\fixtures\\blank.pptx",
+    "Hash": "3D2745738784A8F689423356285A05B524CC2729B679902E3669EBB5B3335DC6"
+  },
+  {
+    "Path": "D:\\a\\_temp\\r10-opening\\evidence\\fixtures\\blank.xlsx",
+    "Hash": "B095E1C13B9F601E47A77547279746138848E322973BDC9F9469EB98D3A93AA7"
+  }
+]

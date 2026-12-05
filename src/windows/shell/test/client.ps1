@@ -68,11 +68,56 @@ try {
     $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $group | Where-Object Enabled -eq 'True')
     if (!$rules.Count -or $rules.Count -ne $images.Count) { throw 'Missing active offline rules' }
     "$($rules.Count) outbound block rules for both package trees and their GUI harnesses" | Tee-Object "$evidence\offline.txt"
-    if ($ServerSmoke -and $env:MODOCS_R073_LAYOUT_BASELINE -eq 'true') {
+    if ($ServerSmoke -and ($env:MODOCS_R10_CLOSE_PROBE -eq 'true' -or $env:MODOCS_WEB_RECOVERY -eq 'true')) {
+        $failures = @()
+        foreach ($test in @(@{App=$portableApp; Kind='portable'},@{App=$app; Kind='installed'})) {
+            if ($env:MODOCS_WEB_RECOVERY -eq 'true') {
+                try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/web-$($test.Kind)" -WebRecoveryOnly }
+                catch { $failures += "$($test.Kind): $_" }
+                continue
+            }
+            $folder = Join-Path $evidence "slide-close-$($test.Kind)"
+            try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence $folder -SlideCloseOnly }
+            catch { $failures += "$($test.Kind): $_" }
+        }
+        if ($failures.Count) { throw ($failures -join '; ') }
+        return
+    }
+    if ($ServerSmoke -and $env:MODOCS_R10_LEGACY_WRITER -eq 'true') {
+        $failures = @()
+        $env:MODOCS_WRITER_TEST_MEMORY = 'standard'
+        foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+            try {
+                & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/legacy-$($test.Kind)" -LegacyWriterProbe
+            } catch { $failures += "$($test.Kind): $_" }
+        }
+        if ($failures.Count) { throw ($failures -join '; ') }
+        return
+    }
+    if ($env:MODOCS_R10_LANGUAGE_SWITCH -eq 'true') {
+        $failures = @()
+        foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+            foreach ($memory in 'standard','low') {
+                $env:MODOCS_R10_LANGUAGE_MEMORY = $memory
+                try {
+                    & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/language-$($test.Kind)-$memory" -LanguageOnly
+                } catch {
+                    if ($_.Exception.Message -like '*with a language-close watchdog report') { throw }
+                    $failures += "$($test.Kind)/${memory}: $_"
+                }
+            }
+        }
+        if ($failures.Count) { throw ($failures -join '; ') }
+        return
+    }
+    $inlineClose = $env:MODOCS_R10_TAB_CLOSE -eq 'true'
+    if ($ServerSmoke -and ($inlineClose -or $env:MODOCS_R073_LAYOUT_BASELINE -eq 'true')) {
         $results = @()
+        $languages = if ($inlineClose) { 'ar' } else { 'en','ar' }
+        $palettes = if ($inlineClose) { 'ocean' } else { 'ocean','violet' }
         foreach ($distribution in @(@{App=$app; Name='installed'},@{App=$portableApp; Name='portable'})) {
-            foreach ($language in 'en','ar') {
-                foreach ($palette in 'ocean','violet') {
+            foreach ($language in $languages) {
+                foreach ($palette in $palettes) {
                     $env:MODOCS_TAB_START_LANGUAGE = $language
                     $env:MODOCS_TAB_START_PALETTE = $palette
                     $case = "$($distribution.Name)-$language-$palette"
@@ -81,6 +126,7 @@ try {
                     try { & "$PSScriptRoot/workspace/run.ps1" -App $distribution.App -Evidence $directory -LayoutOnly }
                     catch {
                         $result = 'failed'
+                        New-Item -ItemType Directory -Path $directory -Force | Out-Null
                         $_ | Out-String | Set-Content "$directory/run-error.txt"
                     }
                     $results += [pscustomobject]@{ Distribution=$distribution.Name; StartupLanguage=$language; Palette=$palette; Result=$result }
@@ -88,6 +134,10 @@ try {
             }
         }
         $results | Export-Csv -LiteralPath "$evidence/layout-cases.csv" -NoTypeInformation
+        if ($inlineClose) {
+            $failed = @($results | Where-Object Result -eq 'failed')
+            if ($failed.Count) { throw "Inline tab layout failed in $($failed.Distribution -join ', ')" }
+        }
         return
     }
     $workspaceFailures = @()

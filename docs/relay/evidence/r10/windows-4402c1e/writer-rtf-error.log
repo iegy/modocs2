@@ -1,0 +1,6 @@
+System.InvalidOperationException: Windows RichEdit independently reads the bilingual edited RTF
+   at WorkspaceSmoke.<CheckRtf>d__223.MoveNext()
+--- End of stack trace from previous location where exception was thrown ---
+   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()
+   at System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification(Task task)
+   at WorkspaceSmoke.<>c__DisplayClass46c.<<Main>b__468>d__472.MoveNext()

@@ -1,0 +1,102 @@
+{
+  "slide-close-installed/slide-arabic/slide-arabic-error.log": [
+    "System.InvalidOperationException: Expected one editable cell or slide text shape"
+  ],
+  "slide-close-installed/slide-arabic/engine.jsonl": [
+    {
+      "stage": "slide-prepare",
+      "pid": 7476,
+      "time": 1796436166.3569884,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.TitleTextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 7476,
+      "time": 1796436166.3868792,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.SubtitleShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 7476,
+      "time": 1796436166.4235985,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 7476,
+      "time": 1796436166.4854076,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    }
+  ],
+  "slide-close-installed/slide-arabic/slide-arabic.log": [
+    "Arabic action=clear confirm=False tab=1 busy=False focused=True readOnly=False",
+    "Arabic result=False state=picker text mismatch error="
+  ],
+  "slide-close-installed/slide-close/slide-close.log": [
+    "PASS native presentation teardown with presenter notes and slideshow"
+  ],
+  "slide-close-portable/slide-arabic/engine.jsonl": [
+    {
+      "stage": "slide-prepare",
+      "pid": 9952,
+      "time": 1796436123.5036745,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.TitleTextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 9952,
+      "time": 1796436123.535777,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.presentation.SubtitleShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 9952,
+      "time": 1796436123.574385,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    },
+    {
+      "stage": "slide-prepare",
+      "pid": 9952,
+      "time": 1796436123.6501198,
+      "tab": 1,
+      "selection_count": 1,
+      "kind": "com.sun.star.drawing.TextShape",
+      "state": "text"
+    }
+  ],
+  "slide-close-portable/slide-arabic/slide-arabic-error.log": [
+    "System.InvalidOperationException: Expected one editable cell or slide text shape"
+  ],
+  "slide-close-portable/slide-arabic/slide-arabic.log": [
+    "Arabic action=clear confirm=False tab=1 busy=False focused=True readOnly=False",
+    "Arabic result=False state=picker text mismatch error="
+  ],
+  "slide-close-portable/slide-close/slide-close.log": [
+    "PASS native presentation teardown with presenter notes and slideshow"
+  ],
+  "hashes": [
+    "d2caa48dfd1fcfba0c9853e9356ef9b2e2ed3b0753a8387a343f9b8b6080d8c0  MoDocs-portable-x64.zip",
+    "78b8acccd3190041dc4ddac475cf8b891361aaee62d9cca9b048ba12974ae09b  MoDocs-setup-x64.exe"
+  ]
+}

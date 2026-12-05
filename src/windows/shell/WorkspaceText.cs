@@ -34,6 +34,7 @@ internal static class WorkspaceText
         { "Close open Office tabs to apply the interface language to their native controls.", "أغلق تبويبات أوفيس المفتوحة لتطبيق لغة الواجهة على أدوات المحرر الأصلية." },
         { "Close other tabs", "إغلاق التبويبات الأخرى" },
         { "Close tab", "إغلاق التبويب" },
+        { "Close tab {0}", "إغلاق تبويب {0}" },
         { "Close", "إغلاق" },
         { "Compact ribbon", "شريط أدوات مضغوط" },
         { "Contextual ribbon", "شريط الأدوات السياقي" },
@@ -58,6 +59,7 @@ internal static class WorkspaceText
         { "Editable", "قابل للتحرير" },
         { "Editors", "المحررات" },
         { "Editor stopped. Other tabs remain available.", "توقف المحرر. يمكنك متابعة العمل في التبويبات الأخرى." },
+        { "Enter pages between 1 and {0}, for example 3-7.", "أدخل صفحات بين 1 و{0}، مثل 3-7." },
         { "Expense sheet", "جدول المصروفات" },
         { "Export cancelled", "أُلغي التصدير" },
         { "Export spreadsheet…", "تصدير جدول البيانات…" },
@@ -204,6 +206,28 @@ internal static class WorkspaceText
         { "Spelling suggestions", "الاقتراحات الإملائية" },
         { "Correct spelling", "تصحيح الإملاء" },
         { "Presentation (.pptx)", "عرض تقديمي (.pptx)" },
+        { "OpenDocument Presentation (.odp)", "عرض تقديمي أوبن دوكيومنت (.odp)" },
+        { "PowerPoint 97–2003 presentation (.ppt)", "عرض تقديمي باوربوينت 97–2003 (.ppt)" },
+        { "Slide tools", "أدوات الشرائح" },
+        { "Slide text", "نص الشريحة" },
+        { "New slide", "شريحة جديدة" },
+        { "Duplicate slide", "تكرار الشريحة" },
+        { "Delete slide", "حذف الشريحة" },
+        { "Move slide earlier", "نقل الشريحة إلى موضع سابق" },
+        { "Move slide later", "نقل الشريحة إلى موضع لاحق" },
+        { "Slide sorter", "فارز الشرائح" },
+        { "Normal slide view", "العرض العادي للشرائح" },
+        { "Presenter notes", "ملاحظات مقدّم العرض" },
+        { "Add presenter notes…", "إضافة ملاحظات مقدّم العرض…" },
+        { "Start slideshow", "بدء عرض الشرائح" },
+        { "Start slideshow from current slide", "بدء العرض من الشريحة الحالية" },
+        { "Text box", "مربع نص" },
+        { "Rectangle", "مستطيل" },
+        { "Ellipse", "شكل بيضاوي" },
+        { "Title-only slide layout", "تخطيط شريحة بعنوان فقط" },
+        { "Blank slide layout", "تخطيط شريحة فارغة" },
+        { "Master slides", "الشرائح الرئيسية" },
+        { "Slide transitions", "انتقالات الشرائح" },
         { "Previous", "السابق" },
         { "Print preview…", "معاينة الطباعة…" },
         { "Print preview", "معاينة الطباعة" },
@@ -285,7 +309,13 @@ internal static class WorkspaceText
         { "Workspace", "مساحة العمل" },
         { "Zoom in", "تكبير" },
         { "Zoom out", "تصغير" },
-        { "العربية", "English" },
+        { "العربية", "الإنجليزية" },
+        { "Switch the interface language", "تغيير لغة الواجهة" },
+        { "Create a new document", "إنشاء مستند جديد" },
+        { "Open a local document", "فتح مستند محلي" },
+        { "Save the current document", "حفظ المستند الحالي" },
+        { "Preview the current document before printing", "معاينة المستند الحالي قبل الطباعة" },
+        { "Open workspace settings", "فتح إعدادات مساحة العمل" },
         { "Fatha", "فتحة" },
         { "Damma", "ضمة" },
         { "Kasra", "كسرة" },
@@ -327,10 +357,23 @@ internal static class WorkspaceText
         return item;
     }
 
+    internal static void Describe(ToolStripItem item,string description=null,string shortcut=null)
+    {
+        string label=description ?? item.Text;
+        string tooltip=shortcut==null ? label : label+" ("+shortcut+")";
+        if(item.AccessibleName!=item.Text) item.AccessibleName=item.Text;
+        if(item.AccessibleDescription!=label) item.AccessibleDescription=label;
+        if(item.AutoToolTip) item.AutoToolTip=false;
+        if(item.ToolTipText!=tooltip) item.ToolTipText=tooltip;
+    }
+
     internal static void SetLanguage(ToolStrip toolbar,bool arabic)
     {
         toolbar.RightToLeft=arabic ? RightToLeft.Yes : RightToLeft.No;
         foreach(ToolStripItem item in toolbar.Items)
-            if(item.Tag is string) item.Text=item.AccessibleName=Get((string)item.Tag,arabic);
+            if(item.Tag is string) {
+                item.Text=Get((string)item.Tag,arabic);
+                Describe(item);
+            }
     }
 }

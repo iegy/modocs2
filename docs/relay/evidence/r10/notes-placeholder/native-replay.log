@@ -1,0 +1,152 @@
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.pptx before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.pptx add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.pptx undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.pptx redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.pptx reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16798, 13363, 'notes') Noto Sans
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.odp before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.odp add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.odp undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.odp redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.odp reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.pptx before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.pptx add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.pptx undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.pptx redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.pptx reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16798, 13363, 'notes') Noto Sans
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.odp before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.odp add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.odp undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.odp redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.odp reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.pptx before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.pptx add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.pptx undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.pptx redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.pptx reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16798, 13363, 'notes') Noto Sans
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.odp before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.odp add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.odp undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.odp redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.odp reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.pptx before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.pptx add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.pptx undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.pptx redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.pptx reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16798, 13363, 'notes') Noto Sans
+reopened Arabic run Amiri
+after close reopened 1
+insert_slide {'dispatched': True}
+move_slide_up {'dispatched': True}
+move_slide_down {'dispatched': True}
+delete_slide {'dispatched': True}
+duplicate_slide {'dispatched': True}
+undo {'dispatched': True}
+redo {'dispatched': True}
+slide_notes {'dispatched': True}
+normal_slides {'dispatched': True}
+.odp before '' (2100, 14107, 16799, 13364, 'notes') Amiri
+.odp add 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+undo {'dispatched': True}
+.odp undo '' (2100, 14107, 16799, 13364, 'notes') Amiri
+redo {'dispatched': True}
+.odp redo 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+after close original 1
+.odp reopen 'Presenter cue · مُلاحَظات العَرْض\nNext slide · التَّالي' (2100, 14107, 16799, 13364, 'notes') Amiri
+reopened Arabic run Amiri
+after close reopened 1

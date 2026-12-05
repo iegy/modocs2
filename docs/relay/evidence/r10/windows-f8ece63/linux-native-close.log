@@ -1,0 +1,13 @@
+{"event": "changed", "tab": 7}
+{"event": "clean", "tab": 7}
+.pptx edited clean; dispatch CloseFrame
+.pptx edited CloseFrame completed
+Native slideshow ran and returned via Escape
+.pptx reopened clean; dispatch CloseFrame
+.pptx reopened CloseFrame completed
+{"event": "changed", "tab": 9}
+{"event": "clean", "tab": 9}
+.odp edited clean; dispatch CloseFrame
+.odp edited CloseFrame completed
+.odp reopened clean; dispatch CloseFrame
+.odp reopened CloseFrame completed

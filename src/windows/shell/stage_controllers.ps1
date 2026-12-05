@@ -26,7 +26,7 @@ try {
     $env:UNO_PATH = $program
     $env:URE_BOOTSTRAP = "vnd.sun.star.pathname:$(Join-Path $program 'fundamental.ini')"
     & $python -B -s "$PSScriptRoot/stage_writer_arabic.py" $arabicRegistry
-    Write-Host "Localized Arabic Writer registry SHA-256 $((Get-FileHash -LiteralPath $arabicRegistry).Hash)"
+    Write-Host "Localized Arabic Office registry SHA-256 $((Get-FileHash -LiteralPath $arabicRegistry).Hash)"
     & $python -B -s "$PSScriptRoot/stage_office_cache.py" $program (Join-Path $controller 'office-cache')
     foreach ($file in $files) {
         & $python -B -s -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1]+"c", dfile=sys.argv[2], doraise=True)' $file.FullName $file.Name

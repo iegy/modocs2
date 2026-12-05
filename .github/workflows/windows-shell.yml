@@ -7,6 +7,8 @@ on:
       - 'src/windows/shell/**'
       - 'src/windows/office/**'
       - 'src/foundation/**'
+      - 'tests/fixtures/**'
+      - 'docs/relay/evidence/r09/**'
       - '.github/workflows/windows-shell.yml'
 permissions:
   contents: read
@@ -24,7 +26,6 @@ jobs:
       build: ${{ steps.check.outputs.build }}
       package_run: ${{ steps.check.outputs.package_run }}
       baseline: ${{ steps.check.outputs.baseline }}
-      writer_only: ${{ steps.scope.outputs.writer_only }}
       reuse_hybrid: ${{ steps.check.outputs.reuse_hybrid }}
       reuse_performance: ${{ steps.check.outputs.reuse_performance }}
     steps:
@@ -37,11 +38,6 @@ jobs:
           python3 tools/relay.py validate
           python3 tools/relay.py status
           python3 tools/relay.py next
-      - id: scope
-        name: Select the draft Writer desktop gate
-        env:
-          WRITER_ONLY: ${{ github.event.pull_request.draft && github.head_ref == 'feature/r08-mo-writer' }}
-        run: echo "writer_only=$WRITER_ONLY" >> "$GITHUB_OUTPUT"
       - id: check
         name: Check for existing package and GUI evidence
         env:
@@ -66,6 +62,7 @@ jobs:
             git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null || continue
             git diff --quiet "$sha" HEAD -- . ':!docs/relay/**' ':!src/windows/r072-acceptance/**' \
               ':!.github/workflows/r072-acceptance.yml' ":!$wf" || continue
+            git diff --quiet "$sha" HEAD -- docs/relay/evidence/r09 || continue
             prior_jobs=$(git show "$sha:$wf" | yq -o=json -I=0 'del(.jobs.inputs, .jobs["hybrid-acceptance"]) | .jobs')
             [[ "$prior_jobs" == "$current_jobs" ]] || continue
             # Reuse only completed, verified core acceptance. A running desktop can still fail.
@@ -86,7 +83,8 @@ jobs:
           while read -r run sha; do
             git merge-base --is-ancestor "$BASE_SHA" "$sha" 2>/dev/null || continue
             git merge-base --is-ancestor "$sha" "$HEAD_SHA" || continue
-            git diff --quiet "$sha" HEAD -- . ':!docs/relay/**' ':!src/windows/r072-acceptance/**' ':!.github/workflows/r072-acceptance.yml' ':!src/windows/shell/test/workspace/**' ':!src/windows/shell/test/client.ps1' ':!src/windows/shell/test/ClientDesktop.cs' ':!src/windows/shell/test/Performance.cs' ':!src/windows/shell/test/performance.ps1' ':!src/windows/shell/test/ReferencePerformance.cs' ':!src/windows/shell/test/reference-performance.ps1' ':!src/windows/shell/test/inspect_print.py' ':!src/windows/engine-probe/run.ps1' ':!.github/workflows/windows-shell.yml' || continue
+            git diff --quiet "$sha" HEAD -- . ':!docs/relay/**' ':!src/windows/r072-acceptance/**' ':!.github/workflows/r072-acceptance.yml' ':!src/windows/shell/test/workspace/**' ':!src/windows/shell/test/client.ps1' ':!src/windows/shell/test/ClientDesktop.cs' ':!src/windows/shell/test/Performance.cs' ':!src/windows/shell/test/performance.ps1' ':!src/windows/shell/test/ReferencePerformance.cs' ':!src/windows/shell/test/reference-performance.ps1' ':!src/windows/shell/test/inspect_print.py' ':!src/windows/engine-probe/run.ps1' ':!tests/test_*.py' ':!.github/workflows/windows-shell.yml' || continue
+            git diff --quiet "$sha" HEAD -- docs/relay/evidence/r09 || continue
             old_recipe=$(git show "$sha:$wf" | yq -o=json -I=0 '.jobs.package')
             [[ "$recipe" == "$old_recipe" ]] || continue
             metadata=$(gh api "$api/runs/$run")
@@ -163,7 +161,6 @@ jobs:
         if: github.head_ref == 'feature/r07-3-premium-ui'
         run: ./src/windows/shell/test/workspace/run.ps1 -App "$env:RUNNER_TEMP/r05/MoDocs" -Evidence "$env:RUNNER_TEMP/r05/gui/tab-layout" -LayoutOnly
       - name: Verify native Calc formatting and protected workbook creation
-        if: github.head_ref == 'feature/r09-mo-sheets'
         run: ./src/windows/shell/test/workspace/run.ps1 -App "$env:RUNNER_TEMP/r05/MoDocs" -Evidence "$env:RUNNER_TEMP/r05/gui/sheets" -SheetsOnly
       - name: Package EXE and portable ZIP
         run: ./src/windows/shell/package.ps1 -Work "$env:RUNNER_TEMP/r05"
@@ -181,6 +178,139 @@ jobs:
         with:
           name: R05-GUI-server
           path: ${{ runner.temp }}/r05/gui/
+          retention-days: 14
+  r10-language-switch:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() && github.head_ref == 'feature/r10-mo-slides' &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-language/packages
+      - name: Switch both ways from Home and live editors on both distributions
+        env:
+          MODOCS_R10_LANGUAGE_SWITCH: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r10-language"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R10-language-switch
+          path: ${{ runner.temp }}/r10-language/gui
+          retention-days: 14
+  r10-inline-tabs:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() && github.head_ref == 'feature/r10-mo-slides' &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-tabs/packages
+      - name: Exercise inline close, pointer reorder and Arabic descriptions on both distributions
+        env:
+          MODOCS_R10_TAB_CLOSE: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r10-tabs"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R10-inline-tab-layout
+          path: ${{ runner.temp }}/r10-tabs/gui
+          retention-days: 14
+  measure-r10-opening:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() && github.head_ref == 'feature/r10-mo-slides' &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # The archived R10 baseline artifacts belong to iegy/modocs runs. Other
+      # repositories measure the candidate package alone.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: github.repository == 'iegy/modocs'
+        with:
+          artifact-ids: 15918571734
+          run-id: 47485733703
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-opening/before
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.inputs.outputs.package_run != '47485733703'
+        with:
+          name: MoDocs-R05-x64
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-opening/after
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: github.repository == 'iegy/modocs' && needs.inputs.outputs.package_run == '47485733703'
+        with:
+          artifact-ids: 15912444210
+          run-id: 47473057619
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-opening/reviewed
+      - name: Measure blank document opening, activation and first edit
+        run: |
+          $root = "$env:RUNNER_TEMP/r10-opening"
+          if (!(Test-Path "$root/before")) {
+            # No archived baseline: measure the verified candidate package on its own.
+            $candidate = Get-ChildItem "$root/after" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
+            $manifest = Get-Content (Join-Path $candidate.DirectoryName SHA256SUMS)
+            $check = @($manifest | Where-Object { $_ -match '^[a-f0-9]{64}  MoDocs-portable-x64\.zip$' })
+            if ($check.Count -ne 1) { throw 'Candidate Portable hash missing from its package manifest' }
+            ./src/windows/shell/test/workspace/opening-probe.ps1 -Baseline $candidate.FullName -BaselineSha256 $check[0].Substring(0,64) -Evidence "$root/evidence"
+            "Single-package opening measurement (no archived baseline in $env:GITHUB_REPOSITORY)." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          $baseline = Get-ChildItem "$root/before" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
+          $argsForProbe = @{ Baseline = $baseline.FullName; Evidence = "$root/evidence" }
+          if (Test-Path "$root/after") {
+            $candidate = Get-ChildItem "$root/after" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
+            $manifest = Get-Content (Join-Path $candidate.DirectoryName SHA256SUMS)
+            $check = @($manifest | Where-Object { $_ -match '^[a-f0-9]{64}  MoDocs-portable-x64\.zip$' })
+            if ($check.Count -ne 1) { throw 'Candidate Portable hash missing from its package manifest' }
+            $argsForProbe.Candidate = $candidate.FullName
+            $argsForProbe.CandidateSha256 = $check[0].Substring(0,64)
+          } elseif (Test-Path "$root/reviewed") {
+            $reviewed = Get-ChildItem "$root/reviewed" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
+            $argsForProbe.Baseline = $reviewed.FullName
+            $argsForProbe.BaselineSha256 = 'cc6a71849617b71ab712a043e0ef296caf847f6f5e79ee7317b09e99309ec9c0'
+            $argsForProbe.Candidate = $baseline.FullName
+            $argsForProbe.CandidateSha256 = 'afc4e861a388a03e11378425880b009ed7ed0584ce12194a3df56a772ca0e4fe'
+          }
+          ./src/windows/shell/test/workspace/opening-probe.ps1 @argsForProbe
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R10-blank-opening
+          path: ${{ runner.temp }}/r10-opening/evidence
           retention-days: 14
   packaged-server-smoke:
     needs: [inputs, package]
@@ -212,7 +342,6 @@ jobs:
           run-id: ${{ needs.inputs.outputs.package_run }}
       - name: Exercise packaged x64 app on an isolated Windows Server desktop
         env:
-          MODOCS_R08_SCOPED: ${{ needs.inputs.outputs.writer_only }}
           MODOCS_R073_VISUAL: ${{ github.head_ref == 'feature/r07-3-premium-ui' }}
         run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r05"
       - name: Upload packaged Server evidence
@@ -220,6 +349,138 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: R05-GUI-packaged-Server-x64
+          path: ${{ runner.temp }}/r05/gui/
+          retention-days: 14
+  r10-legacy-writer:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() && github.head_ref == 'feature/r10-mo-slides' &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r10-legacy-writer/packages
+      - name: Compare keyboard input, first save and reopen for RTF and DOC
+        env:
+          MODOCS_R10_LEGACY_WRITER: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r10-legacy-writer"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R10-legacy-writer
+          path: |
+            ${{ runner.temp }}/r10-legacy-writer/gui/verified-SHA256SUMS
+            ${{ runner.temp }}/r10-legacy-writer/gui/host.txt
+            ${{ runner.temp }}/r10-legacy-writer/gui/legacy-*
+            !${{ runner.temp }}/r10-legacy-writer/gui/legacy-*/writer-legacy-after-mixed/mixed/mixed.pdf
+            !${{ runner.temp }}/r10-legacy-writer/gui/legacy-*/writer-legacy-after-mixed/mixed/mixed.txt
+            !${{ runner.temp }}/r10-legacy-writer/gui/legacy-*/writer-legacy-after-mixed/mixed/mixed.jp*g
+          retention-days: 14
+  inspect-r10-legacy-writer:
+    needs: r10-legacy-writer
+    if: "!cancelled() && (needs.r10-legacy-writer.result == 'success' || needs.r10-legacy-writer.result == 'failure')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: R10-legacy-writer
+          path: legacy-writer
+      - name: Independently decode the first save and edited copy from each case
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libreoffice-writer
+          python3 src/windows/shell/test/workspace/inspect_legacy_writer.py legacy-writer
+  writer-web-recovery:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          path: ${{ runner.temp }}/r05/packages
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+      - name: Check Writer web links and latest protected recovery on both distributions
+        env:
+          MODOCS_WEB_RECOVERY: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r05"
+      - name: Upload Writer outputs, recovery and diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: R10-writer-web-recovery
+          path: ${{ runner.temp }}/r05/gui/
+          retention-days: 14
+  inspect-writer-links:
+    needs: writer-web-recovery
+    if: "!cancelled() && (needs.writer-web-recovery.result == 'success' || needs.writer-web-recovery.result == 'failure')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: R10-writer-web-recovery
+          path: gui
+      - name: Inspect PDF link annotations and independently parse the saved and recovered documents
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y poppler-utils python3-pil
+          /usr/bin/python3 src/windows/shell/test/inspect_print.py --writer-links gui
+  slide-close-diagnostics:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          path: ${{ runner.temp }}/r05/packages
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+      - name: Isolate native presentation close on both distributions
+        env:
+          MODOCS_R10_CLOSE_PROBE: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r05"
+      - name: Upload presentation close traces and dialogs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: R10-slide-close-diagnostics
           path: ${{ runner.temp }}/r05/gui/
           retention-days: 14
   hybrid-acceptance:
@@ -258,7 +519,7 @@ jobs:
   compare-performance:
     needs: [inputs, package]
     if: >-
-      always() && !cancelled() && needs.inputs.result == 'success' && needs.inputs.outputs.writer_only != 'true' &&
+      always() && !cancelled() && needs.inputs.result == 'success' &&
       needs.inputs.outputs.reuse_performance != 'true' &&
       (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
     runs-on: windows-2025
@@ -270,12 +531,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: Check out the original R07 benchmark source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          artifact-ids: 15709406391
-          run-id: 47086753181
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/r07
+          ref: 4a344d97bd58e2354f5794cb0c3438356b465f2c
+          path: r07-source
+          persist-credentials: false
+      - name: Rebuild the reference with its pinned signed runtime and record exact package hashes
+        run: |
+          $revision = git -C r07-source rev-parse HEAD
+          if ($revision -cne '4a344d97bd58e2354f5794cb0c3438356b465f2c') { throw 'Wrong R07 source revision' }
+          $work = "$env:RUNNER_TEMP/r07"
+          # The historical script pins the MSI digest and signer. Its stable mirror
+          # rotates. Change only the download URL in a sibling copy of the script.
+          $stable = 'https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi'
+          $archive = 'https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/LibreOffice_26.8.3.1_Win_x86-64.msi'
+          $script = Get-Content -Raw r07-source/src/windows/shell/build.ps1
+          if ([regex]::Matches($script,[regex]::Escape($stable)).Count -ne 1) { throw 'Unexpected pinned R07 build recipe' }
+          $script.Replace($stable,$archive) | Set-Content r07-source/src/windows/shell/build-archived.ps1
+          ./r07-source/src/windows/shell/build-archived.ps1 -Work $work
+          ./r07-source/src/windows/shell/package.ps1 -Work $work
+          $samples = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/perf/reference/samples"
+          $revision | Set-Content "$samples/source-sha.txt"
+          $archive | Set-Content "$samples/runtime-url.txt"
+          foreach ($file in 'MoDocs-portable-x64.zip','MoDocs-setup-x64.exe') {
+            $hash = (Get-FileHash "$work/packages/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ("$hash  $file" -cnotin (Get-Content "$work/packages/SHA256SUMS")) { throw "Baseline digest mismatch: $file" }
+          }
+          Copy-Item "$work/packages/SHA256SUMS" $samples
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: MoDocs-R05-x64
@@ -285,11 +568,14 @@ jobs:
       - name: Compare ten interleaved process launches per version for both distributions
         run: |
           foreach ($file in 'MoDocs-portable-x64.zip','MoDocs-setup-x64.exe') {
-            $base = (Get-ChildItem "$env:RUNNER_TEMP/r07" -Filter $file -Recurse -File).FullName
+            $base = "$env:RUNNER_TEMP/r07/packages/$file"
             $candidate = "$env:RUNNER_TEMP/candidate/$file"
             $installed = $file.EndsWith('.exe')
             $kind = if ($installed) { 'installed' } else { 'portable' }
-            ./src/windows/shell/test/performance.ps1 -Baseline $base -Candidate $candidate -Work "$env:RUNNER_TEMP/perf/$kind" -Installed:$installed
+            $line = @(Get-Content "$env:RUNNER_TEMP/perf/reference/samples/SHA256SUMS" | Where-Object { $_.EndsWith("  $file") })
+            if ($line.Count -ne 1) { throw "Missing unique reference hash for $file" }
+            $expected = $line[0].Split(' ')[0]
+            ./src/windows/shell/test/performance.ps1 -RebuiltBaselineSHA256 $expected -Baseline $base -Candidate $candidate -Work "$env:RUNNER_TEMP/perf/$kind" -Installed:$installed
           }
       - name: Measure the low-memory policy with a 900 MiB application-tree cap
         run: |
@@ -332,7 +618,7 @@ jobs:
           PY
   inspect-printed-pages:
     needs: [inputs, packaged-server-smoke]
-    if: ${{ !cancelled() && needs.packaged-server-smoke.result == 'success' && needs.inputs.outputs.writer_only != 'true' }}
+    if: ${{ !cancelled() && needs.packaged-server-smoke.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -347,8 +633,59 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y poppler-utils python3-pil
           /usr/bin/python3 src/windows/shell/test/inspect_print.py tests/fixtures/pdf/bilingual.pdf gui
+      - name: Inspect live presentations in both distributions
+        run: |
+          /usr/bin/python3 src/windows/shell/test/inspect_print.py --slides gui
+          /usr/bin/python3 - <<'PY'
+          from io import BytesIO
+          from pathlib import Path
+          import subprocess
+          from xml.etree import ElementTree as ET
+          from zipfile import ZipFile
+          from PIL import Image
+
+          for distribution in ("installed", "portable"):
+              folder = Path("gui") / f"mixed-{distribution}"
+              for extension in ("odp", "otp", "potx"):
+                  file = folder / f"presentation-{extension}.pdf"
+                  text = subprocess.check_output(["pdftotext", str(file), "-"], text=True)
+                  assert "Original slide" in text, file
+              legacy_pdf = folder / "legacy-reopened.pdf"
+              assert "Mo Slides legacy" in subprocess.check_output(["pdftotext", str(legacy_pdf), "-"], text=True), legacy_pdf
+              for file in (folder / "legacy-reopened.pptx", folder / "legacy-recovery.pptx"):
+                  with ZipFile(file) as legacy:
+                      for index in (1, 2):
+                          slide = ET.fromstring(legacy.read(f"ppt/slides/slide{index}.xml"))
+                          words = "".join(slide.itertext())
+                          assert "Mo Slides legacy" in words and "عرض قديم" in words, (file, index)
+              files = [folder / f"slide-{kind}.{extension}" for kind in ("structure", "recovery")
+                       for extension in ("pptx", "odp")]
+              for file in files:
+                  with ZipFile(file) as deck:
+                      if file.suffix == ".pptx":
+                          main = ET.fromstring(deck.read("ppt/presentation.xml"))
+                          assert len(main.findall("./{*}sldIdLst/{*}sldId")) == 2, file
+                          notes = [ET.fromstring(deck.read(name)) for name in deck.namelist()
+                                   if name.startswith("ppt/notesSlides/notesSlide") and name.endswith(".xml")]
+                          media = "ppt/media/"
+                      else:
+                          content = ET.fromstring(deck.read("content.xml"))
+                          assert len(content.findall("./{*}body/{*}presentation/{*}page")) == 2, file
+                          notes = content.findall(".//{*}notes")
+                          media = "Pictures/"
+                      paragraphs = [["".join(p.itertext()) for p in note.findall(".//{*}p")] for note in notes]
+                      cue = ["Presenter cue · مُلاحَظات العَرْض", "Next slide · التَّالي"]
+                      assert sum(any(lines[i:i+2] == cue for i in range(len(lines))) for lines in paragraphs) == 1, file
+                      found = False
+                      for name in deck.namelist():
+                          if name.startswith(media) and name.lower().endswith(".png"):
+                              with Image.open(BytesIO(deck.read(name))) as image:
+                                  if image.size == (50, 30) and image.convert("RGB").getpixel((8, 8)) == (210, 85, 64):
+                                      found = True
+                      assert found, f"Embedded slide picture missing in {file}"
+              print(f"PASS {distribution} slide content, protected templates, recovery and embedded picture")
+          PY
       - name: Verify workbook data, chart ranges, filter, formatting, panes and sheet protection
-        if: github.head_ref == 'feature/r09-mo-sheets'
         run: |
           sudo apt-get install -y python3-openpyxl
           /usr/bin/python3 src/windows/shell/test/inspect_print.py --sheets gui
@@ -360,7 +697,6 @@ jobs:
             /usr/bin/python3 docs/relay/evidence/r09/linux-xls-chart/verify.py "$folder/reopened-chart.xlsx"
           done
       - name: Independently inspect refreshed pivots, OpenDocument PDF exports and UTF-8 table round trips
-        if: github.head_ref == 'feature/r09-mo-sheets'
         run: |
           python3 - <<'PYTHON'
           import re
@@ -407,7 +743,7 @@ jobs:
   inspect-writer-print:
     needs: packaged-server-smoke
     if: >-
-      !cancelled() && (github.head_ref == 'feature/r08-mo-writer' || github.head_ref == 'feature/r07-3-premium-ui') &&
+      !cancelled() &&
       (needs.packaged-server-smoke.result == 'success' || needs.packaged-server-smoke.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -424,13 +760,15 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y poppler-utils python3-pil
           /usr/bin/python3 src/windows/shell/test/inspect_print.py --writer gui
   verified-packages:
-    needs: [inputs, packaged-server-smoke, hybrid-acceptance, inspect-active-export, inspect-printed-pages, inspect-writer-print, compare-performance]
+    needs: [inputs, packaged-server-smoke, writer-web-recovery, inspect-writer-links, slide-close-diagnostics, hybrid-acceptance, inspect-active-export, inspect-printed-pages, inspect-writer-print, compare-performance, r10-language-switch]
     if: >-
       !cancelled() && needs.inputs.result == 'success' && needs.packaged-server-smoke.result == 'success' &&
+      needs.writer-web-recovery.result == 'success' && needs.inspect-writer-links.result == 'success' && needs.slide-close-diagnostics.result == 'success' &&
       needs.inspect-active-export.result == 'success' && needs.inspect-printed-pages.result == 'success' &&
       (github.head_ref != 'feature/r07-3-premium-ui' || needs.hybrid-acceptance.result == 'success' ||
         needs.inputs.outputs.reuse_hybrid == 'true') &&
-      (needs.inspect-writer-print.result == 'success' || needs.inspect-writer-print.result == 'skipped') &&
+      needs.inspect-writer-print.result == 'success' &&
+      (github.head_ref != 'feature/r10-mo-slides' || needs.r10-language-switch.result == 'success') &&
       (needs.compare-performance.result == 'success' || needs.inputs.outputs.reuse_performance == 'true')
     runs-on: ubuntu-latest
     permissions:

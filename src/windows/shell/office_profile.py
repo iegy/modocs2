@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 
 
@@ -25,3 +26,12 @@ def prepare_profile(program, session):
         # An absent or unusable optional cache leaves LibreOffice to initialize privately.
         pass
     return profile
+
+
+def launch_office(program, session, pipe, ui_language):
+    profile = prepare_profile(program, session)
+    return subprocess.Popen(
+        [str(program / "soffice.exe"), "-env:UserInstallation=" + profile.as_uri(),
+         "--nologo", "--nodefault", "--norestore", "--nofirststartwizard", "--language=" + ui_language,
+         "--accept=pipe,name=" + pipe + ";urp;StarOffice.ServiceManager"],
+        cwd=program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Evidence, [switch]$TemplateOnly, [switch]$MixedOnly, [switch]$WriterOnly, [switch]$LayoutOnly, [switch]$SheetsOnly)
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Evidence, [switch]$TemplateOnly, [switch]$MixedOnly, [switch]$WriterOnly, [switch]$LayoutOnly, [switch]$SheetsOnly, [switch]$SlideCloseOnly, [switch]$WebRecoveryOnly, [switch]$LegacyWriterProbe, [switch]$LanguageOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 New-Item -ItemType Directory -Force $Evidence | Out-Null
@@ -25,13 +25,21 @@ if ($TemplateOnly) {
 }
 $runner = Join-Path $App 'MoDocs.GuiSmoke.exe'
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $csc /nologo /platform:x64 /codepage:65001 /target:exe "/out:$runner" "/r:$App\MoDocs.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Accessibility.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.Linq.dll "$PSScriptRoot\WorkspaceSmoke.cs" "$PSScriptRoot\..\NativeKeyboard.cs"
+& $csc /nologo /platform:x64 /codepage:65001 /target:exe "/out:$runner" "/r:$App\MoDocs.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Accessibility.dll /r:System.Security.dll /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.Linq.dll "$PSScriptRoot\WorkspaceSmoke.cs" "$PSScriptRoot\..\NativeKeyboard.cs"
 $fixtures = (Resolve-Path "$PSScriptRoot/../../../../../tests/fixtures/windows-engine").Path
 $phases = if ($WriterOnly -and $env:MODOCS_R08_SCOPED -ceq 'true') {
     # Editing and image insertion passed on both distributions. Isolate the preview rendering change.
     'writer-print'
+} elseif ($LegacyWriterProbe) {
+    'writer-legacy-rtf','writer-legacy-doc','writer-legacy-rtf-repeat-2','writer-legacy-rtf-repeat-3','writer-legacy-after-mixed'
 } elseif ($SheetsOnly) {
     'sheets'
+} elseif ($WebRecoveryOnly) {
+    'web-docx-control','web-docx-link','web-odt-control','web-odt-link'
+} elseif ($SlideCloseOnly) {
+    'slide-case-a','slide-case-b','slide-case-c','slide-case-readback','slide-arabic','slide-arabic-pptx','slide-close'
+} elseif ($LanguageOnly) {
+    'language-en','language-restart-ar','language-ar','language-restart-en'
 } elseif ($LayoutOnly) {
     'tab-layout'
 } elseif ($WriterOnly) {
@@ -47,17 +55,23 @@ $previousTrace = $env:MODOCS_GUI_DIAGNOSTICS
 $failed = @()
 try {
     foreach ($phase in $phases) {
-        $folder = if ($WriterOnly) { (New-Item -ItemType Directory -Path (Join-Path $Evidence $phase)).FullName } else { $Evidence }
+        $folder = if ($WriterOnly -or $WebRecoveryOnly -or $SlideCloseOnly -or $LegacyWriterProbe -or $LanguageOnly) {
+            (New-Item -ItemType Directory -Path (Join-Path $Evidence $phase)).FullName
+        } else { $Evidence }
         if ($phase -eq 'immediate-close') { Remove-Item Env:MODOCS_GUI_DIAGNOSTICS -ErrorAction SilentlyContinue }
         else { $env:MODOCS_GUI_DIAGNOSTICS = $folder }
         $started = Get-Date
         $process = Start-Process $runner -ArgumentList "$phase `"$folder`" `"$fixtures`"" -NoNewWindow -PassThru -RedirectStandardOutput "$folder/$phase.log" -RedirectStandardError "$folder/$phase-error.log"
-        $completed = $process.WaitForExit($(if ($MixedOnly) { 300000 } else { 150000 }))
+        $completed = $process.WaitForExit($(if ($MixedOnly -or $phase -eq 'writer-legacy-after-mixed') { 360000 } elseif ($LanguageOnly) { 60000 } else { 150000 }))
         if (!$completed) { $process.Kill($true); $process.WaitForExit() }
         if (Test-Path "$folder/engine.jsonl") { Get-Content "$folder/engine.jsonl" }
         Get-Content "$folder/$phase.log","$folder/$phase-error.log"
         if (!$completed) {
-            if (!$WriterOnly) { throw "$phase timed out" }
+            if ($LanguageOnly -and (Test-Path "$folder/language-close-watchdog.txt")) {
+                if (Test-Path "$folder/language-close-stack.txt") { Get-Content "$folder/language-close-stack.txt" }
+                throw "$phase timed out with a language-close watchdog report"
+            }
+            if (!$WriterOnly -and !$WebRecoveryOnly -and !$SlideCloseOnly -and !$LegacyWriterProbe -and !$LanguageOnly) { throw "$phase timed out" }
             $failed += "$phase timed out"
             continue
         }
@@ -71,7 +85,7 @@ try {
                         Tee-Object -Append "$folder/native-error.log"
                 }
             }
-            if (!$WriterOnly) { throw "$phase failed ($($process.ExitCode))" }
+            if (!$WriterOnly -and !$WebRecoveryOnly -and !$SlideCloseOnly -and !$LegacyWriterProbe -and !$LanguageOnly) { throw "$phase failed ($($process.ExitCode))" }
             $failed += "$phase exited $($process.ExitCode)"
         }
     }

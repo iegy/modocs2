@@ -20,7 +20,7 @@ try {
     $csv = Join-Path $Evidence samples.csv
     'scenario,elapsed_ms,tree_private_bytes,tree_cpu_ms,process_count' > $csv
     'scenario,pid,parent_pid,image,private_bytes,cpu_ms' > "$Evidence/process-samples.csv"
-    'scenario,lease_ms,integrity_ms,launch_ms,imports_ms,uno_connect_ms,snapshot_ms,model_ms' > "$Evidence/open-stages.csv"
+    'scenario,lease_ms,integrity_ms,launch_ms,imports_ms,uno_connect_ms,snapshot_ms,model_ms,peer_ms,load_ms,prepare_ms,activate_ms' > "$Evidence/open-stages.csv"
     foreach ($sample in 1..10) {
         $proc = Start-Process $runner -ArgumentList "`"$csv`" `"$fixtures`" $mode $sample" -PassThru -NoNewWindow
         try {

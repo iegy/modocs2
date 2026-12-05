@@ -1,0 +1,25 @@
+Close saved presentation .odp: tab=1 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close saved presentation .odp: closed=True error=(none)
+Close reopened presentation .odp: tab=2 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close reopened presentation .odp: closed=True error=(none)
+Close saved presentation .otp: tab=3 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close saved presentation .otp: closed=True error=(none)
+Close reopened presentation .otp: tab=4 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close reopened presentation .otp: closed=True error=(none)
+Close saved presentation .potx: tab=5 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close saved presentation .potx: closed=True error=(none)
+Close reopened presentation .potx: tab=6 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close reopened presentation .potx: closed=True error=(none)
+Capture slide-tools-en | 1040x720 | DPI 96 | en | ocean | auto
+Capture slide-pptx-picker-ready | 1040x720 | DPI 96 | en | ocean | auto
+Close edited presentation .pptx: tab=7 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close edited presentation .pptx: closed=True error=(none)
+Capture slide-show | 1040x720 | DPI 96 | en | ocean | auto
+Close reopened presentation .pptx: tab=8 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close reopened presentation .pptx: closed=True error=(none)
+Capture slide-odp-picker-ready | 1040x720 | DPI 96 | en | ocean | auto
+Close edited presentation .odp: tab=9 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close edited presentation .odp: closed=True error=(none)
+Close reopened presentation .odp: tab=10 busy=False dirty=False selected=True embedded=True enginePID=8868 foreground=852540
+Close reopened presentation .odp: closed=True error=(none)
+PASS native presentation teardown in slide-close-without-notes

@@ -162,21 +162,8 @@ internal sealed class WorkspaceStripRenderer : ToolStripSystemRenderer
     protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
     {
         var tab=e.Item as DocumentTabButton;
-        if (tab!=null && !(e.ToolStrip is ToolStripDropDown)) {
-            bool highlighted=Highlighted(tab);
-            bool filled=tab.Checked || (SystemInformation.HighContrast && highlighted);
-            var bounds=new Rectangle(0,0,e.Item.Width-1,e.Item.Height-1);
-            using(var path=Rounded(bounds,7))
-            using(var fill=new SolidBrush(filled ? selectedSurface : menuSurface))
-            using(var outline=new Pen(filled ? selectedInk : menuInk)) {
-                var mode=e.Graphics.SmoothingMode;
-                e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                e.Graphics.FillPath(fill,path);
-                if (highlighted) e.Graphics.DrawPath(outline,path);
-                e.Graphics.SmoothingMode=mode;
-            }
-        }
-        else if (Highlighted(e.Item))
+        if (tab!=null && tab.Checked) return;
+        if (Highlighted(e.Item))
             PaintHighlight(e);
         else base.OnRenderButtonBackground(e);
     }
@@ -194,6 +181,20 @@ internal sealed class WorkspaceStripRenderer : ToolStripSystemRenderer
     {
         if(e.ToolStrip is ToolStripDropDown) {
             using(var brush=new SolidBrush(menuSurface)) e.Graphics.FillRectangle(brush,e.AffectedBounds);
+        } else if(e.ToolStrip is DocumentTabStrip && e.ToolStrip.Items.Count>0) {
+            base.OnRenderToolStripBackground(e);
+            var tab=(DocumentTabButton)e.ToolStrip.Items[0];
+            var bounds=new Rectangle(0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+            Color outline=tab.Checked ? selectedInk : SystemInformation.HighContrast ? menuInk : Color.FromArgb(60,menuInk);
+            using(var path=Rounded(bounds,7))
+            using(var fill=new SolidBrush(tab.Checked ? selectedSurface : menuSurface))
+            using(var pen=new Pen(outline)) {
+                var mode=e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+                e.Graphics.FillPath(fill,path);
+                e.Graphics.DrawPath(pen,path);
+                e.Graphics.SmoothingMode=mode;
+            }
         } else base.OnRenderToolStripBackground(e);
     }
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
@@ -236,6 +237,9 @@ internal sealed partial class Shell
     readonly ToolStripLabel wordmark = new ToolStripLabel("MoDocs");
     readonly ToolStripLabel section = new ToolStripLabel();
     readonly ToolStripButton homeLink = new ToolStripButton(), findLink = new ToolStripButton(), settingsLink = new ToolStripButton();
+    readonly ToolStripButton homeLanguage = new ToolStripButton {
+        Name="homeLanguage",Alignment=ToolStripItemAlignment.Right,Overflow=ToolStripItemOverflow.Never
+    };
     readonly ToolStripButton star = new ToolStripButton();
     readonly ToolStripStatusLabel homeAppearance = new ToolStripStatusLabel();
     readonly ToolStripStatusLabel documentState = new ToolStripStatusLabel();
@@ -259,7 +263,7 @@ internal sealed partial class Shell
         wordmark.Font = new Font("Segoe UI", 15, FontStyle.Bold);
         wordmark.Image = Icon.ToBitmap(); wordmark.Margin = new Padding(5,0,18,0);
         section.Margin = new Padding(6,0,12,0);
-        header.Items.AddRange(new ToolStripItem[] { wordmark, homeLink, findLink, settingsLink });
+        header.Items.AddRange(new ToolStripItem[] { wordmark, homeLink, findLink, settingsLink, homeLanguage });
         header.Renderer = tools.Renderer = status.Renderer = workspaceRenderer;
         status.Items.Insert(2,homeAppearance);
         status.Items.Insert(3,documentState);
@@ -268,6 +272,7 @@ internal sealed partial class Shell
         tools.Items.Insert(0,section);
         tools.Items.Insert(tools.Items.IndexOf(buttons["language"]),star);
         Bind(homeLink,"home"); Bind(findLink,"search"); Bind(settingsLink,"settings"); Bind(star,"star");
+        Bind(homeLanguage,"language");
         InitTabs();
         InitWorkspaceView();
         InitWriterTools();
@@ -295,6 +300,7 @@ internal sealed partial class Shell
         WorkspaceIcons.Set(homeLink, WorkspaceIcons.Kind.Home, HeaderInk);
         WorkspaceIcons.Set(findLink, WorkspaceIcons.Kind.Search, HeaderInk);
         WorkspaceIcons.Set(settingsLink, WorkspaceIcons.Kind.Settings, HeaderInk);
+        WorkspaceIcons.Set(homeLanguage, WorkspaceIcons.Kind.Language, HeaderInk);
     }
 
     void SystemAppearanceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -341,14 +347,20 @@ internal sealed partial class Shell
         if(tools.OverflowButton.HasDropDownItems) tools.OverflowButton.DropDown.Renderer=workspaceRenderer;
         tabs.BackColor=Canvas;
         foreach (var page in tabs.Pages) page.BackColor=page.Surface.BackColor=Canvas;
-        tabs.UpdateHeaders(dir,Card,Ink,L("Open documents"),verticalTabs,TabLabel("pinned"),
-            L("Unsaved changes"),TabLabel("closeTab")+" (Ctrl+W)");
+        tabs.UpdateHeaders(dir,Card,Ink,highContrast ? SystemColors.HighlightText : Ink,L("Open documents"),verticalTabs,TabLabel("pinned"),
+            L("Unsaved changes"),L("Close tab {0}"));
         header.AccessibleName=L("Workspace navigation");
         home.AccessibleName=homeLink.Text=L("Home");
         findLink.Text=L("Find a tool");
-        findLink.ToolTipText=findLink.Text+" (Ctrl+K)";
+        WorkspaceText.Describe(homeLink);
+        WorkspaceText.Describe(findLink,null,"Ctrl+K");
         settingsLink.Text=L("Settings");
-        tabsLink.Text=tabsLink.AccessibleName=TabLabel("tabs");
+        WorkspaceText.Describe(settingsLink,L("Open workspace settings"));
+        homeLanguage.Available=showHome;
+        homeLanguage.Text=L("العربية");
+        WorkspaceText.Describe(homeLanguage,L("Switch the interface language"));
+        tabsLink.Text=TabLabel("tabs");
+        WorkspaceText.Describe(tabsLink);
         foreach (ToolStripItem item in header.Items) item.ForeColor=HeaderInk;
         var tab=Current;
         documentState.Available=!showHome && tab!=null;
@@ -367,6 +379,7 @@ internal sealed partial class Shell
         if (star.Available) {
             star.Checked = WorkspaceSettings.Paths("Favorites").Contains(tab.FilePath,StringComparer.OrdinalIgnoreCase);
             star.Text=star.Checked ? L("Unfavorite") : L("Favorite");
+            WorkspaceText.Describe(star);
         }
         if (showHome && homeDirty) { BuildHome(); homeDirty=false; }
         RefreshWorkspaceView(showHome);
@@ -434,7 +447,7 @@ internal sealed partial class Shell
         var editors=AddCardRow(stack);
         AddEditorCard(editors,"Mo Writer","DOCX · ODT",WorkspaceIcons.Kind.Document,Color.RoyalBlue,"blank",null);
         AddEditorCard(editors,"Mo Sheets","XLSX",WorkspaceIcons.Kind.Sheet,Color.SeaGreen,"sheet",null);
-        AddEditorCard(editors,"Mo Slides","PPTX",WorkspaceIcons.Kind.Slide,Color.Sienna,"presentation",null);
+        AddEditorCard(editors,"Mo Slides","PPTX · ODP",WorkspaceIcons.Kind.Slide,Color.Sienna,"presentation",null);
         AddEditorCard(editors,"Mo PDF","PDF",WorkspaceIcons.Kind.Pdf,Color.Firebrick,null,L("PDF files")+"|*.pdf");
         AddEditorCard(editors,"Mo Image","PNG · JPG",WorkspaceIcons.Kind.Image,Color.Teal,null,L("Images")+"|*.png;*.jpg;*.jpeg");
         AddEditorCard(editors,"Mo Text","TXT",WorkspaceIcons.Kind.Document,Color.SlateBlue,"text",null);
@@ -536,10 +549,14 @@ internal sealed partial class Shell
         }
     }
 
+    static bool PresentationFormat(string extension) { return extension==".pptx" || extension==".odp" || extension==".ppt"; }
+
     static string NewDocumentExtension(string template) {
         switch (template) {
             case "sheet": case "budget": return ".xlsx";
             case "presentation": case "slides": return ".pptx";
+            case "odp": return ".odp";
+            case "ppt": return ".ppt";
             case "text": return ".txt";
             case "odt": return ".odt";
             case "ods": return ".ods";
@@ -559,6 +576,8 @@ internal sealed partial class Shell
             case "ods": return L("OpenDocument Spreadsheet (.ods)");
             case "xls": return L("Excel 97–2003 workbook (.xls)");
             case "presentation": return L("Presentation (.pptx)");
+            case "odp": return L("OpenDocument Presentation (.odp)");
+            case "ppt": return L("PowerPoint 97–2003 presentation (.ppt)");
             case "text": return L("Plain text (.txt)");
             case "minutes": return L("Meeting notes");
             case "budget": return L("Expense sheet");

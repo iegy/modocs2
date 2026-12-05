@@ -150,7 +150,8 @@ internal sealed partial class Shell
 
     void RefreshWorkspaceView(bool showHome)
     {
-        viewLink.Text=viewLink.AccessibleName=L("View");
+        viewLink.Text=L("View");
+        WorkspaceText.Describe(viewLink);
         bool showChrome=!distractionFree || showHome;
         header.Visible=showChrome;
         tools.Visible=showChrome && !showHome;

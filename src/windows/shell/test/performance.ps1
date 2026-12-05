@@ -1,8 +1,12 @@
-param([Parameter(Mandatory)][string]$Baseline, [Parameter(Mandatory)][string]$Candidate, [Parameter(Mandatory)][string]$Work, [switch]$Installed)
+param([Parameter(Mandatory)][string]$Baseline, [Parameter(Mandatory)][string]$Candidate, [Parameter(Mandatory)][string]$Work, [switch]$Installed,
+      [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$RebuiltBaselineSHA256)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $fixture = (Resolve-Path "$PSScriptRoot/../../../../tests/fixtures/windows-engine/writer.docx").Path
 $expected = if ($Installed) { 'cfc3d4050a1a0905ef71702ed8ae346177987ad1518f4b21658e8e59d744ba0d' } else { 'b93552d385cb614d129cbbac6b161bf1428cb9e5a59ed21b70ba9a4a88655852' }
+# A pinned-source rebuild has different installer timestamps and ZIP metadata.
+# Its caller supplies the digest recorded immediately after that build.
+if ($RebuiltBaselineSHA256) { $expected = $RebuiltBaselineSHA256 }
 if ((Get-FileHash $Baseline).Hash -ne $expected) { throw 'R07 baseline mismatch' }
 $evidence = New-Item -ItemType Directory -Path "$Work/samples" -Force
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption,BuildNumber,TotalVisibleMemorySize | ConvertTo-Json > "$evidence/os.json"

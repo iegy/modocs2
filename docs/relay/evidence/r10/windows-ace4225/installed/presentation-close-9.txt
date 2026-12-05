@@ -1,0 +1,131 @@
+version=0.7.1 os-build=26100 cpu=AMD EPYC 9V45 96-Core Processor                 logical-cpus=4 total-MiB=16378 available-MiB=13092 shell-private-MiB=53
+--- session ---
+2026-12-04T21:52:50.9055307Z previous-session abnormal-exit
+2026-12-04T21:52:50.9095667Z session start version=0.7.1 os-build=26100 cpu=AMD EPYC 9V45 96-Core Processor                 logical-cpus=4 total-MiB=16378 available-MiB=12883 shell-private-MiB=26
+2026-12-04T21:52:50.9115789Z memory-mode standard
+2026-12-04T21:52:51.2529105Z open start
+2026-12-04T21:52:55.5392003Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,17,6,344,3045,18,780
+2026-12-04T21:52:55.5472447Z open completed duration-ms=4295
+2026-12-04T21:52:55.5487753Z save start
+2026-12-04T21:52:55.6835072Z save completed duration-ms=136
+2026-12-04T21:52:55.6930320Z close start
+2026-12-04T21:52:55.9461563Z close completed duration-ms=253
+2026-12-04T21:52:55.9461563Z open start
+2026-12-04T21:52:56.6040809Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,19,625
+2026-12-04T21:52:56.6124033Z open completed duration-ms=664
+2026-12-04T21:52:56.6124033Z export-pdf start
+2026-12-04T21:52:56.6456113Z export-pdf completed duration-ms=32
+2026-12-04T21:52:56.6456113Z close start
+2026-12-04T21:52:56.8915402Z close completed duration-ms=244
+2026-12-04T21:52:56.8915402Z open start
+2026-12-04T21:52:57.3405052Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,17,416
+2026-12-04T21:52:57.3533829Z open completed duration-ms=461
+2026-12-04T21:52:57.3533829Z save start
+2026-12-04T21:52:57.4729614Z save completed duration-ms=119
+2026-12-04T21:52:57.4745854Z close start
+2026-12-04T21:52:57.7178414Z close completed duration-ms=243
+2026-12-04T21:52:57.7183286Z open start
+2026-12-04T21:52:58.3771061Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,19,627
+2026-12-04T21:52:58.3828991Z open completed duration-ms=665
+2026-12-04T21:52:58.3828991Z export-pdf start
+2026-12-04T21:52:58.4108583Z export-pdf completed duration-ms=27
+2026-12-04T21:52:58.4126116Z close start
+2026-12-04T21:52:58.6664616Z close completed duration-ms=253
+2026-12-04T21:52:58.6664616Z open start
+2026-12-04T21:52:58.9356807Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,9,246
+2026-12-04T21:52:58.9452513Z open completed duration-ms=277
+2026-12-04T21:52:58.9452513Z save start
+2026-12-04T21:52:59.0119869Z save completed duration-ms=68
+2026-12-04T21:52:59.0140008Z close start
+2026-12-04T21:52:59.2934847Z close completed duration-ms=279
+2026-12-04T21:52:59.2934847Z open start
+2026-12-04T21:52:59.5465035Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,8,230
+2026-12-04T21:52:59.5542882Z open completed duration-ms=260
+2026-12-04T21:52:59.5550639Z export-pdf start
+2026-12-04T21:52:59.5782360Z export-pdf completed duration-ms=24
+2026-12-04T21:52:59.5799205Z close start
+2026-12-04T21:52:59.8316779Z close completed duration-ms=252
+2026-12-04T21:52:59.8456240Z open start
+2026-12-04T21:53:00.1760870Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,13,286
+2026-12-04T21:53:00.1830783Z open completed duration-ms=336
+2026-12-04T21:53:03.2613185Z save start
+2026-12-04T21:53:03.3436074Z save completed duration-ms=83
+2026-12-04T21:53:03.3484086Z close start
+2026-12-04T21:53:03.6009265Z close completed duration-ms=251
+2026-12-04T21:53:03.6009265Z open start
+2026-12-04T21:53:03.9549793Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,11,328
+2026-12-04T21:53:03.9625503Z open completed duration-ms=361
+2026-12-04T21:53:04.1469470Z close start
+2026-12-04T21:53:04.3876356Z close completed duration-ms=241
+2026-12-04T21:53:04.3880994Z open start
+2026-12-04T21:53:04.7745706Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,19,354
+2026-12-04T21:53:04.7801821Z open completed duration-ms=393
+2026-12-04T21:53:07.6346898Z save start
+2026-12-04T21:53:07.7516326Z save completed duration-ms=118
+2026-12-04T21:53:07.7536497Z close start
+2026-12-04T21:53:08.4638952Z error com.sun.star.lang.DisposedException@editor.py/890
+--- session ---
+2026-12-04T21:52:19.0056479Z session start version=0.7.1 os-build=26100 cpu=AMD EPYC 9V45 96-Core Processor                 logical-cpus=4 total-MiB=16378 available-MiB=12203 shell-private-MiB=26
+2026-12-04T21:52:19.0076551Z memory-mode standard
+2026-12-04T21:52:20.1957145Z open start
+2026-12-04T21:52:31.0404919Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,89,17,262,7959,17,2160
+2026-12-04T21:52:31.0490521Z open completed duration-ms=10853
+2026-12-04T21:52:31.0490521Z save start
+2026-12-04T21:52:31.2845211Z save completed duration-ms=235
+2026-12-04T21:52:31.3396513Z close start
+2026-12-04T21:52:31.5744013Z close completed duration-ms=234
+2026-12-04T21:52:31.5744013Z open start
+2026-12-04T21:52:32.1943009Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,18,590
+2026-12-04T21:52:32.2000884Z open completed duration-ms=626
+2026-12-04T21:52:32.2020986Z export-pdf start
+2026-12-04T21:52:32.2303362Z export-pdf completed duration-ms=29
+2026-12-04T21:52:32.2303362Z close start
+2026-12-04T21:52:32.4980886Z close completed duration-ms=266
+2026-12-04T21:52:32.5055170Z open start
+2026-12-04T21:52:32.9208512Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,16,383
+2026-12-04T21:52:32.9311561Z open completed duration-ms=426
+2026-12-04T21:52:32.9311561Z save start
+2026-12-04T21:52:33.0474077Z save completed duration-ms=115
+2026-12-04T21:52:33.0477881Z close start
+2026-12-04T21:52:33.2675957Z close completed duration-ms=219
+2026-12-04T21:52:33.2689492Z open start
+2026-12-04T21:52:33.9560981Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,18,656
+2026-12-04T21:52:33.9603906Z open completed duration-ms=692
+2026-12-04T21:52:33.9620614Z export-pdf start
+2026-12-04T21:52:33.9897248Z export-pdf completed duration-ms=29
+2026-12-04T21:52:33.9917405Z close start
+2026-12-04T21:52:34.2265457Z close completed duration-ms=235
+2026-12-04T21:52:34.2265457Z open start
+2026-12-04T21:52:34.5045757Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,10,254
+2026-12-04T21:52:34.5123942Z open completed duration-ms=286
+2026-12-04T21:52:34.5123942Z save start
+2026-12-04T21:52:34.5941896Z save completed duration-ms=80
+2026-12-04T21:52:34.5956938Z close start
+2026-12-04T21:52:34.8297099Z close completed duration-ms=234
+2026-12-04T21:52:34.8302014Z open start
+2026-12-04T21:52:35.1140019Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,10,261
+2026-12-04T21:52:35.1192615Z open completed duration-ms=288
+2026-12-04T21:52:35.1192615Z export-pdf start
+2026-12-04T21:52:35.2298416Z export-pdf completed duration-ms=110
+2026-12-04T21:52:35.2298416Z close start
+2026-12-04T21:52:35.4579866Z close completed duration-ms=227
+2026-12-04T21:52:35.4742855Z open start
+2026-12-04T21:52:35.7485120Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,10,249
+2026-12-04T21:52:35.7543116Z open completed duration-ms=280
+2026-12-04T21:52:43.0134422Z save start
+2026-12-04T21:52:43.5123113Z save completed duration-ms=497
+2026-12-04T21:52:43.5143210Z close start
+2026-12-04T21:52:43.7884925Z close completed duration-ms=275
+2026-12-04T21:52:43.7884925Z open start
+2026-12-04T21:52:44.1420500Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,11,327
+2026-12-04T21:52:44.1480793Z open completed duration-ms=357
+2026-12-04T21:52:44.3140858Z close start
+2026-12-04T21:52:44.5922024Z close completed duration-ms=278
+2026-12-04T21:52:44.5942130Z open start
+2026-12-04T21:52:44.9955642Z office lease,integrity,launch,imports,uno,snapshot,model-ms=0,0,0,0,0,21,366
+2026-12-04T21:52:45.0013380Z open completed duration-ms=408
+2026-12-04T21:52:47.9545269Z save start
+2026-12-04T21:52:48.0827109Z save completed duration-ms=127
+2026-12-04T21:52:48.0839612Z close start
+2026-12-04T21:52:49.7594971Z error com.sun.star.lang.DisposedException@editor.py/890
+2026-12-04T21:52:49.9368329Z close declined-or-failed duration-ms=1853
