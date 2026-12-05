@@ -248,7 +248,7 @@ jobs:
       actions: read
       contents: read
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -259,7 +259,7 @@ jobs:
           run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/r13-batch/packages
-      - name: Rename, organize, undo and find duplicates with Mo Batch on both distributions
+      - name: Mo Batch and Mo Automation on both distributions, 100-document recipe measured on the portable copy
         env:
           MODOCS_R13_BATCH: 'true'
         run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r13-batch"

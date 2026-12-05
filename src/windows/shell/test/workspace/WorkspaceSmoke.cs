@@ -1510,6 +1510,43 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS Mo Automation: assistant refused and asked, built Arabic steps, builder rule and reorder, recipe saved, chain published resized, numbered and cleaned copies, weekly task and folder watch took only the new file");
     }
 
+    // R13 measurement: a three-step recipe over 100 Office documents with
+    // Arabic names: to PDF, compressed without metadata, then numbered.
+    static async Task CheckAutomationScale(Shell shell, string evidence, string fixtures) {
+        string root = Path.Combine(evidence, "scale-documents"), output = Path.Combine(evidence, "scale-pdf");
+        Directory.CreateDirectory(root);
+        for (int i = 1; i <= 100; i++)
+            File.Copy(Path.Combine(fixtures, "writer.docx"), Path.Combine(root, "تقرير " + i.ToString("D3") + ".docx"));
+        var step = (Func<string, Dictionary<string, object>, Dictionary<string, object>>)((op, values) =>
+            new Dictionary<string, object> { { "op", op }, { "params", values } });
+        var recipe = new Dictionary<string, object> {
+            { "steps", new List<Dictionary<string, object>> {
+                step("office_pdf", new Dictionary<string, object>()),
+                step("pdf_clean", new Dictionary<string, object> { { "metadata", true }, { "compress", true } }),
+                step("rename", new Dictionary<string, object> { { "template", "{n} - {name}" }, { "pad", 3 } }) } },
+            { "on_error", "skip" }, { "collision", "stop" }, { "recursive", false }, { "include", new string[0] }, { "exclude", new string[0] } };
+        var run = new AutomationRun();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await shell.RunRecipe(recipe, root, output, run);
+        clock.Stop();
+        var made = Directory.Exists(output) ? Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
+        string report = String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}}}",
+            clock.Elapsed.TotalSeconds, clock.Elapsed.TotalSeconds / 100, made.Length, result["failed"],
+            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0);
+        File.WriteAllText(Path.Combine(evidence, "automation-scale.json"), report);
+        Console.WriteLine("Automation scale: " + report);
+        Require((string)result["state"] == "done" && Convert.ToInt32(result["failed"]) == 0 && made.Length == 100,
+            "100 documents through three steps: " + result["state"] + " " + result["error"] + " " + made.Length);
+        Require(made[0] == "001 - تقرير 001.pdf" && made[99] == "100 - تقرير 100.pdf", "Numbered PDF names: " + made[0] + " … " + made[99]);
+        Require(made.All(n => { var head = new byte[5]; using (var f = File.OpenRead(Path.Combine(output, n))) f.Read(head, 0, 5);
+            return System.Text.Encoding.ASCII.GetString(head) == "%PDF-"; }), "Every result is a PDF");
+        Require(Directory.GetFiles(root).Length == 100 && !Directory.GetDirectories(Shell.BatchJournal, "stage-*").Any(),
+            "Originals kept and no staging left behind");
+        Console.WriteLine("PASS Mo Automation measured: 100 Office documents to compressed, cleaned, numbered PDFs in " +
+            clock.Elapsed.TotalSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " s");
+    }
+
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
         string root = Path.GetFullPath(Path.Combine(fixtures, ".."));
         string source = Path.Combine(evidence, "pdf-advanced-source.pdf");
@@ -3860,6 +3897,7 @@ internal static class WorkspaceSmoke
                     await CheckBatch(shell,args[1],args[2]);
                     await CheckAutomation(shell,args[1]);
                 }
+                else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {
