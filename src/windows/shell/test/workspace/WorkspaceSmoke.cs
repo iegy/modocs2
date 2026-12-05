@@ -2156,7 +2156,8 @@ internal static class WorkspaceSmoke
         Require(sourceXml.Descendants(office+"annotation").Any(item=>item.Value.Contains(comment)),"ODF preserves the Arabic comment");
         var paragraphs=WriterParagraphs(sourceXml,text,office);
         Require(paragraphs.Contains("Mo Writer 2026") && paragraphs.Contains("مُستند عربي مع التشكيل"),
-            "Independent ODF inspection preserves both logical paragraphs and Arabic marks");
+            "Independent ODF inspection preserves both logical paragraphs and Arabic marks: " +
+            String.Join(" | ",paragraphs.Select(p=>p+" ["+String.Join(" ",p.Select(ch=>((int)ch).ToString("X4")))+"]")));
         byte[] before=File.ReadAllBytes(source);
         await CloseTemplate(shell,tab,"Close new ODT");
 
@@ -2275,7 +2276,8 @@ internal static class WorkspaceSmoke
         using(var reader=new RichTextBox()) {
             reader.LoadFile(copy,RichTextBoxStreamType.RichText);
             Require(reader.Text.Contains("Mo Writer RTF") && reader.Text.Contains("مُستند عربي") && reader.Text.Contains(second),
-                "Windows RichEdit independently reads the bilingual edited RTF");
+                "Windows RichEdit independently reads the bilingual edited RTF: " +
+                String.Join(" ",reader.Text.Select(ch=>((int)ch).ToString("X4"))));
         }
         Require(original.SequenceEqual(File.ReadAllBytes(source)),"RTF edit preserves the original bytes");
         await CloseTemplate(shell,tab,"Close edited RTF");
