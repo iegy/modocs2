@@ -1163,7 +1163,7 @@ internal static class WorkspaceSmoke
     // inspect-r12-pdf job re-checks the outputs with qpdf and Poppler.
     // R13 Mo Batch: a copy rename with Arabic numerals, an in-place organize
     // that is undone byte for byte, and a duplicate search that deletes nothing.
-    static async Task CheckBatch(Shell shell, string evidence) {
+    static async Task CheckBatch(Shell shell, string evidence, string fixtures) {
         string root = Path.Combine(evidence, "batch-photos"), output = Path.Combine(evidence, "batch-copies");
         Directory.CreateDirectory(root);
         var originals = new Dictionary<string, byte[]>();
@@ -1309,9 +1309,35 @@ internal static class WorkspaceSmoke
         Require(Directory.GetFiles(web).Length == 2 && File.ReadAllText(Path.Combine(pictures, "notes.txt")) == "not an image" &&
             new FileInfo(Path.Combine(pictures, "photo.jpg")).Length > 0, "Only finished copies published; originals kept");
         Capture(shell, evidence, "batch-images");
+
+        // Office files to PDF through the export service, one at a time.
+        string office = Path.Combine(evidence, "batch-office"), pdfs = Path.Combine(evidence, "batch-pdf");
+        Directory.CreateDirectory(office);
+        foreach (string name in new[] { "writer.docx", "calc.xlsx", "impress.pptx" })
+            File.Copy(Path.Combine(fixtures, name), Path.Combine(office, "تقرير " + name), true);
+        File.WriteAllText(Path.Combine(office, "readme.txt"), "left alone");
+        var officeBytes = Directory.GetFiles(office).ToDictionary(f => f, File.ReadAllBytes);
+        ((ComboBox)named("batchOperation")).SelectedIndex = 4;
+        Require(((RadioButton)named("batchCopy")).Checked && !named("batchInPlace").Enabled && !named("batchWatermark").Visible, "PDF copies only");
+        named("batchSource").Text = office;
+        named("batchDestination").Text = pdfs;
+        named("batchTemplate").Text = "{name}";
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview PDF copies: " + summary.Text);
+        Require(preview.VirtualListSize == 3, "Three Office files planned: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(pdfs), "PDF run started");
+        await Wait(() => plan.Enabled && !named("batchProgress").Visible, "PDF run finished: " + summary.Text, 240000);
+        var made = Directory.Exists(pdfs) ? Directory.GetFiles(pdfs).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
+        Require(made.SequenceEqual(new[] { "تقرير calc.pdf", "تقرير impress.pdf", "تقرير writer.pdf" }) &&
+            made.All(n => { var head = new byte[5]; using (var f = File.OpenRead(Path.Combine(pdfs, n))) f.Read(head, 0, 5);
+                return System.Text.Encoding.ASCII.GetString(head) == "%PDF-"; }), "Three PDFs published: " + String.Join(", ", made) + " | " + summary.Text);
+        Require(officeBytes.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) &&
+            Directory.GetFileSystemEntries(pdfs).Length == 3, "Office originals unchanged, no staging left behind");
+        Capture(shell, evidence, "batch-office");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF");
     }
 
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
@@ -3660,7 +3686,7 @@ internal static class WorkspaceSmoke
                     await CheckPdfEdits(shell,args[1],args[2]);
                     await CheckPdfAdvanced(shell,args[1],args[2]);
                 }
-                else if (args[0]=="batch") await CheckBatch(shell,args[1]);
+                else if (args[0]=="batch") await CheckBatch(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {

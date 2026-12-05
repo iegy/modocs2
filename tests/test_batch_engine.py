@@ -148,6 +148,13 @@ class ImagePlans(Base):
         with self.assertRaises(be.BatchError):
             be.image_plan(entries, self.root, {}, "webp", self.out)
 
+    def test_documents_plan_pdf_copies_of_verified_office_formats(self):
+        for name in ("report.docx", "budget.XLSX", "deck.pptx", "old.doc", "notes.odt"):
+            write(self.root / name)
+        plan = be.document_plan(be.sort_entries(be.scan(self.root)), self.root, {}, self.out)
+        self.assertEqual(plan["unsupported"], 2)
+        self.assertEqual(sorted(Path(i["target"]).name for i in plan["items"]), ["budget.pdf", "deck.pdf", "report.pdf"])
+
     def test_copy_journal_from_the_shell_is_cleaned_on_recover(self):
         part = write(self.out / ".mo-batch-x-0.part")
         self.journal.mkdir()

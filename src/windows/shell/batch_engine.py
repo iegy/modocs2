@@ -370,28 +370,42 @@ def rename_plan(entries, root, rules, mode="copy", destination=None, collision="
 
 IMAGE_INPUT = {".jpg", ".jpeg", ".png"}
 IMAGE_OUTPUT = {"keep": None, "jpeg": ".jpg", "png": ".png"}
+DOCUMENT_INPUT = {".docx", ".xlsx", ".pptx"}  # the verified Office-to-PDF adapter pairs
 
 
-def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
-    """Plan converted copies of JPEG and PNG images. The shell decodes and
-    encodes the pixels; originals are never modified, so images always go to
-    another folder. Other files are counted as unsupported and left alone."""
-    if output not in IMAGE_OUTPUT:
-        raise BatchError("UnknownImageFormat")
-    plan = _new_plan("images", "copy", root, destination)
-    plan["output"] = output
+def _convert_plan(kind, entries, root, rules, destination, collision, inputs, extension):
+    """Plan converted copies in another folder. The shell produces the files;
+    originals are only read. Other files are counted as unsupported."""
+    plan = _new_plan(kind, "copy", root, destination)
     plan["unsupported"] = 0
     index = 0
     for entry in entries:
-        if entry.ext.casefold() not in IMAGE_INPUT:
+        if entry.ext.casefold() not in inputs:
             plan["unsupported"] += 1
             continue
         stem = new_name(entry, index, dict(rules, keep_extension=False))
         index += 1
-        extension = IMAGE_OUTPUT[output] or (".jpg" if entry.ext.casefold() == ".jpeg" else entry.ext.casefold())
         folder = Path(plan["base"], *Path(entry.rel).parent.parts)
-        plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension)), "size": entry.size})
+        plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension(entry))), "size": entry.size})
     return _resolve(plan, collision)
+
+
+def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
+    """JPEG and PNG copies, decoded and encoded by the shell."""
+    if output not in IMAGE_OUTPUT:
+        raise BatchError("UnknownImageFormat")
+
+    def extension(entry):
+        return IMAGE_OUTPUT[output] or (".jpg" if entry.ext.casefold() == ".jpeg" else entry.ext.casefold())
+
+    plan = _convert_plan("images", entries, root, rules, destination, collision, IMAGE_INPUT, extension)
+    plan["output"] = output
+    return plan
+
+
+def document_plan(entries, root, rules, destination=None, collision="suffix"):
+    """PDF copies of DOCX, XLSX and PPTX files through the Office export service."""
+    return _convert_plan("documents", entries, root, rules, destination, collision, DOCUMENT_INPUT, lambda entry: ".pdf")
 
 
 def organize_plan(entries, root, by="type", mode="copy", destination=None, labels=None, collision="suffix"):
