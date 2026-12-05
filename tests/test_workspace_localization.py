@@ -6,7 +6,7 @@ import unittest
 SHELL = Path(__file__).resolve().parents[1] / "src/windows/shell"
 STRING = r'"(?:[^"\\]|\\.)*"'
 STRINGS = re.compile(r"\{\s*(" + STRING + r")\s*,\s*(" + STRING + r")\s*\},")
-TRANSLATION = re.compile(r"\b(?:L|WorkspaceText\.Get)\(\s*(" + STRING + r")|\bWorkspaceText\.AddCommand\(\s*\w+\s*,\s*(" + STRING + r")")
+TRANSLATION = re.compile(r"\b(?:L|WorkspaceText\.Get|Text_)\(\s*(" + STRING + r")|\bWorkspaceText\.AddCommand\(\s*\w+\s*,\s*(" + STRING + r")")
 FORMAT_SLOT = re.compile(r"\{\d+\}")
 
 

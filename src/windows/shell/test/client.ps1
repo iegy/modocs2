@@ -94,6 +94,15 @@ try {
         if ($failures.Count) { throw ($failures -join '; ') }
         return
     }
+    if ($env:MODOCS_R11_PDF -eq 'true') {
+        $failures = @()
+        foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+            try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/pdf-$($test.Kind)" -PdfOnly }
+            catch { $failures += "$($test.Kind): $_" }
+        }
+        if ($failures.Count) { throw ($failures -join '; ') }
+        return
+    }
     if ($env:MODOCS_R10_LANGUAGE_SWITCH -eq 'true') {
         $failures = @()
         foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {

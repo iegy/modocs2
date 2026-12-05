@@ -7,7 +7,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-internal sealed class PdfViewer : Panel
+internal sealed partial class PdfViewer : Panel
 {
     readonly EditorBridge worker = new EditorBridge("pdf_view.py");
     readonly PictureBox picture = new PictureBox { SizeMode = PictureBoxSizeMode.AutoSize };
@@ -82,6 +82,7 @@ internal sealed class PdfViewer : Panel
         selectionStart = Math.Max(0,Math.Min(start,pageText.Length));
         selectionEnd = Math.Max(selectionStart,Math.Min(end,pageText.Length));
         copy.Enabled = selectionEnd > selectionStart;
+        if (highlight != null) highlight.Enabled = copy.Enabled && !editing && !rendering;
         picture.Invalidate();
     }
     void CopyText() {
@@ -91,6 +92,9 @@ internal sealed class PdfViewer : Panel
     }
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
         if (!query.Focused && !text.Focused && keyData == (Keys.Control | Keys.C)) { CopyText(); return true; }
+        if (!query.Focused && !text.Focused && keyData == (Keys.Control | Keys.Z)) { var t = Step(true); return true; }
+        if (!query.Focused && !text.Focused && (keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z))) { var t = Step(false); return true; }
+        if (placingNote && keyData == Keys.Escape) { EndNotePlacement(); return true; }
         if (canvas.ContainsFocus && keyData == (Keys.Control | Keys.A)) {
             SelectRange(0,pageText.Length); return true;
         }
@@ -106,8 +110,8 @@ internal sealed class PdfViewer : Panel
                 e.Graphics.FillRectangle(brush,b.Left*x,b.Top*y,Math.Max(1,b.Width*x),Math.Max(1,b.Height*y));
             }
     }
-    internal PdfViewer(string file, bool rtl) {
-        path = file;
+    internal PdfViewer(string file, bool rtl, DocumentTab ownerTab = null, Shell workspace = null, Action update = null) {
+        path = file; tab = ownerTab; shell = workspace; refresh = update ?? delegate { };
         Dock = DockStyle.Fill;
         canvas = new DocumentCanvas(picture);
         canvas.Scaled += UpdatePageIndicator;
@@ -125,7 +129,7 @@ internal sealed class PdfViewer : Panel
         picture.Cursor = Cursors.IBeam;
         picture.Paint += PaintSelection;
         picture.MouseDown += async delegate(object sender, MouseEventArgs e) {
-            if (e.Button != MouseButtons.Left || rendering || stopping || picture.Image == null) return;
+            if (e.Button != MouseButtons.Left || rendering || stopping || picture.Image == null || placingNote) return;
             int current = ++gesture;
             anchor = pointer = e.Location; dragging = true; picture.Capture = true; canvas.Focus();
             try { await GetGlyphs(); if (current == gesture && !stopping) SelectDrag(); }
@@ -142,7 +146,12 @@ internal sealed class PdfViewer : Panel
         query.KeyDown += async delegate(object sender, KeyEventArgs args) {
             if (args.KeyCode == Keys.Enter) { args.SuppressKeyPress = true; await Find(find); }
         };
+        bar.Items.Add(new ToolStripSeparator());
+        AddEditCommands();
         bar.Items.Add(state);
+        picture.MouseClick += async delegate(object sender, MouseEventArgs e) {
+            if (e.Button == MouseButtons.Left && placingNote) await PlaceNote(e.Location);
+        };
         SetLanguage(rtl);
     }
 
@@ -151,6 +160,7 @@ internal sealed class PdfViewer : Panel
         arabic=rtl;
         WorkspaceText.SetLanguage(bar,rtl);
         bar.AccessibleName=WorkspaceText.Get("PDF tools",rtl);
+        UpdateEditState();
         text.AccessibleName=WorkspaceText.Get("Page text",rtl);
         query.AccessibleName=WorkspaceText.Get("Find in PDF",rtl);
         if(searching) find.Text=find.AccessibleName=WorkspaceText.Get("Cancel search",rtl);
@@ -203,6 +213,7 @@ internal sealed class PdfViewer : Panel
         rendering = true; bar.Enabled = false;
         try {
             var reply = await worker.Call(new { path, page = index, zoom = percent });
+            renderedWidth = 0;
             if (stopping || IsDisposed) return;
             var next = await Task.Run(delegate {
                 using (var output = new Bitmap(Path.Combine(worker.Session, "page.bmp"))) return new Bitmap(output);
@@ -212,6 +223,7 @@ internal sealed class PdfViewer : Panel
             picture.Image = next;
             if (previous != null) previous.Dispose();
             page = index; zoom = percent; pages = Convert.ToInt32(reply["pages"]);
+            renderedWidth = next.Width; renderedHeight = next.Height;
             generation++; gesture++; dragging = false; glyphs = null; loadingGlyphs = null;
             pageText = (string)reply["text"]; text.Text = pageText;
             SelectRange(0,0);

@@ -161,7 +161,12 @@ internal sealed class EditorBridge : IDisposable
                 deadline.Cancel();
             }
             var result = await response.ConfigureAwait(false);
-            if (!(bool)result["ok"]) throw new IOException((string)result["error"]);
+            if (!(bool)result["ok"]) {
+                var failure = new IOException((string)result["error"]);
+                object detail;
+                if (result.TryGetValue("detail", out detail) && detail is string && ((string)detail).Length > 0) failure.Data["detail"] = detail;
+                throw failure;
+            }
             return result;
         }
         finally { lock (replies) waiting = null; serial.Release(); }

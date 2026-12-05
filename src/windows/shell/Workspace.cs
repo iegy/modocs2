@@ -365,7 +365,7 @@ internal sealed partial class Shell
         var tab=Current;
         documentState.Available=!showHome && tab!=null;
         documentState.Text=tab==null ? "" : L(tab.Opening ? "Loading document…" : tab.Dirty ? "Unsaved changes" :
-            tab.ReadOnly ? "View only" : "Editable");
+            tab.ReadOnly && tab.PdfView == null ? "View only" : "Editable");
         section.Text=showHome ? L("Workspace") : tab == null ? "" : tab.Extension.Substring(1).ToUpperInvariant();
         section.ForeColor=AccentInk(Card);
         tools.AccessibleName=L("Contextual ribbon");
@@ -689,7 +689,7 @@ internal sealed partial class Shell
         return field;
     }
 
-    void Colorize(Control control) {
+    internal void Colorize(Control control) {
         if (control is PictureBox) return;
         var footer=control as WorkspaceFooter;
         if (footer != null) {

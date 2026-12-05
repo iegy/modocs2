@@ -172,7 +172,7 @@ internal sealed partial class Shell
             propertiesName.Text=tab.Title;
             propertiesPath.Text=tab.FilePath??L("Unsaved document");
             propertiesState.Text=tab.Extension.TrimStart('.').ToUpperInvariant()+" · "+(tab.Dirty ? L("Unsaved changes") :
-                tab.ReadOnly ? L("View only") : L("Editable"));
+                tab.ReadOnly && tab.PdfView == null ? L("View only") : L("Editable"));
         }
         foreach(var panel in new[]{navigator,properties}) if(panel.Visible) Colorize(panel);
     }
