@@ -46,6 +46,7 @@ internal sealed partial class PdfViewer
         return security == null || !security.ContainsKey(key) ? fallback : Convert.ToBoolean(security[key]);
     }
     internal IDictionary<string, object> SaveOptions { get { return saveOptions; } }
+    internal Size RenderedSize { get { return new Size(renderedWidth, renderedHeight); } }
 
     void AddAdvancedCommands() {
         tools = new ToolStripDropDownButton("PDF tools") { Tag = "PDF tools", Name = "pdfTools" };

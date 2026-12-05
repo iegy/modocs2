@@ -9,6 +9,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Drawing.Imaging;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -1130,6 +1132,133 @@ internal static class WorkspaceSmoke
         Capture(shell, evidence, "pdf-edited");
         Require(await shell.CloseDocument(shell.Current), "Close reopened PDF");
         Console.WriteLine("PASS PDF organize, highlight, note, undo/redo, save copy and protected update");
+    }
+
+    static async Task AnswerPassword(string password) {
+        await Wait(() => Application.OpenForms["PdfPassword"] != null, "PDF password prompt");
+        var box = Application.OpenForms["PdfPassword"];
+        if (password == null) ((Button)box.Controls.Find("cancel", true).Single()).PerformClick();
+        else {
+            ((TextBox)box.Controls.Find("answer", true).Single()).Text = password;
+            ((Button)box.Controls.Find("confirm", true).Single()).PerformClick();
+        }
+        await Wait(() => Application.OpenForms["PdfPassword"] != box, "PDF password prompt closed");
+    }
+
+    static string Fresh(string evidence, string name) {
+        string target = Path.Combine(evidence, name);
+        if (File.Exists(target)) File.Delete(target);
+        return target;
+    }
+
+    // R12: protection with an Arabic password, watermark, Arabic page numbers,
+    // three kinds of true redaction, handwritten image, form filling, digital
+    // signing with a Windows certificate and offline verification. The Linux
+    // inspect-r12-pdf job re-checks the outputs with qpdf and Poppler.
+    static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
+        string root = Path.GetFullPath(Path.Combine(fixtures, ".."));
+        string source = Path.Combine(evidence, "pdf-advanced-source.pdf");
+        File.Copy(Path.Combine(root, "windows-writer", "print-range-eight-pages.pdf"), source, true);
+        byte[] original = File.ReadAllBytes(source);
+        const string secret = "سر-MoDocs-2026";
+        var all = Enumerable.Range(0, 8).ToList();
+
+        Require(await shell.OpenDocument(source), "Open PDF for protection " + shell.LastError);
+        var viewer = shell.Current.PdfView;
+        Require(!viewer.Encrypted && viewer.Editable, "Plain PDF is editable");
+        var tools = Children(viewer).OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Single(i => i.Name == "pdfTools");
+        foreach (string label in new[] { "Protect and clean…", "Watermark…", "Page numbers…", "Redact selected text", "Redact an area",
+            "Redact every match…", "Mo Privacy Shield…", "Fill form…", "Handwritten signature…", "Digital signature…",
+            "Verify signatures…", "Mo Smart Compare…", "Export text…" })
+            Require(tools.DropDownItems.Cast<ToolStripItem>().Any(i => i.Text == label || i.Text == WorkspaceText.Get(label, true)), "PDF tool " + label);
+        var privacy = await viewer.ScanPrivacy();
+        Require(privacy.ContainsKey("hidden") && ((System.Collections.IEnumerable)privacy["sensitive"]).Cast<object>().Count() == 0, "Privacy scan of a clean PDF");
+        viewer.SetSaveOptions(secret, null, true, true, true, true);
+        string protectedCopy = Fresh(evidence, "pdf-protected.pdf");
+        Require(await viewer.SavePdf("saveAs", protectedCopy) && File.Exists(protectedCopy), "Save AES-256 protected copy");
+        Require(await shell.CloseDocument(shell.Current), "Close plain PDF");
+        Require(File.ReadAllBytes(source).SequenceEqual(original), "Original unchanged by protection");
+
+        var opening = shell.OpenDocument(protectedCopy);
+        await AnswerPassword(null);
+        Require(!await opening, "Cancelling the password closes the tab");
+        opening = shell.OpenDocument(protectedCopy);
+        await AnswerPassword("wrong-password");
+        await AnswerPassword(secret);
+        Require(await opening, "Open protected PDF after a wrong password " + shell.LastError);
+        viewer = shell.Current.PdfView;
+        Require(viewer.Encrypted && viewer.Editable && viewer.PageCount == 8 && (string)viewer.SaveOptions["password"] == secret,
+            "Protected PDF unlocked and keeps its password for saving");
+
+        Require(await viewer.Watermark(all, "نسخة مراجعة", 40, "#5D6D7E", 0.3, true), "Arabic watermark " + viewer.LastEditError);
+        Require(await viewer.NumberPages(all, "page-n-of-ar", "arabic", "bottom-center", 1, 11), "Arabic page numbers " + viewer.LastEditError);
+        await viewer.Render(0, 100);
+        int at = viewer.PageText.IndexOf("MoDocs", StringComparison.Ordinal);
+        Require(at >= 0, "Page 1 text before redaction: " + viewer.PageText);
+        viewer.Select(at, at + 6);
+        Require(await viewer.RedactSelection() && !viewer.PageText.Contains("MoDocs") && viewer.PageText.Contains("Page 1"),
+            "Redact the selected word: " + viewer.PageText);
+        Require(await viewer.CountMatches("Page 3") == 1 && await viewer.RedactEverywhere("Page 3"), "Redact every match " + viewer.LastEditError);
+        await viewer.Render(1, 100);
+        var size = viewer.RenderedSize;
+        Require(await viewer.RedactBox(new Rectangle(0, 0, size.Width, size.Height)) && viewer.PageText.Trim().Length == 0,
+            "Redact the whole of page 2: " + viewer.PageText);
+        await viewer.Render(3, 100);
+        size = viewer.RenderedSize;
+        using (var ink = new Bitmap(300, 100, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(ink))
+            using (var pen = new Pen(Color.Navy, 4)) {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawBezier(pen, 10, 80, 80, 0, 160, 100, 290, 20);
+            }
+            Require(await viewer.StampInk(ink, new Rectangle(size.Width / 2, size.Height * 3 / 4, size.Width / 3, size.Height / 10)),
+                "Place a handwritten signature image " + viewer.LastEditError);
+        }
+        string advanced = Fresh(evidence, "pdf-advanced.pdf");
+        Require(await viewer.SavePdf("saveAs", advanced), "Save protected, redacted copy");
+        string exported = Fresh(evidence, "pdf-advanced.txt");
+        Require(await viewer.ExportText(exported) && File.Exists(exported), "Export text");
+        string words = File.ReadAllText(exported);
+        int markers = (words.Length - words.Replace("MoDocs", "").Length) / 6;
+        Require(!words.Contains("Page 2") && !words.Contains("Page 3") && words.Contains("Page 4") && markers == 6,
+            "Exported text has no redacted words (" + markers + " markers)");
+        Capture(shell, evidence, "pdf-advanced");
+        Require(await shell.CloseDocument(shell.Current), "Close protected PDF");
+
+        string form = Path.Combine(evidence, "pdf-form-source.pdf");
+        File.Copy(Path.Combine(root, "windows-pdf", "form-fields.pdf"), form, true);
+        Require(await shell.OpenDocument(form), "Open form " + shell.LastError);
+        viewer = shell.Current.PdfView;
+        var fields = await viewer.Fields();
+        var name = fields.Single(f => (string)f["name"] == "name");
+        var agree = fields.Single(f => (string)f["name"] == "agree");
+        Require(await viewer.SetField(0, Convert.ToInt32(name["slot"]), "محمد حسين") &&
+                await viewer.SetField(0, Convert.ToInt32(agree["slot"]), true), "Fill text and check box " + viewer.LastEditError);
+        fields = await viewer.Fields();
+        Require((string)fields.Single(f => (string)f["name"] == "name")["value"] == "محمد حسين" &&
+                Convert.ToBoolean(fields.Single(f => (string)f["name"] == "agree")["checked"]), "Form values read back");
+        Require(await viewer.SavePdf("saveAs", Fresh(evidence, "pdf-form.pdf")), "Save filled form");
+        Require(await shell.CloseDocument(shell.Current), "Close form");
+
+        var certificate = PdfViewer.SigningCertificates().Cast<X509Certificate2>()
+            .FirstOrDefault(c => c.Subject.Contains("MoDocs Test Signer"));
+        Require(certificate != null, "Test signing certificate is offered");
+        Require(await shell.OpenDocument(source), "Open PDF to sign " + shell.LastError);
+        viewer = shell.Current.PdfView;
+        string signedCopy = Fresh(evidence, "pdf-signed.pdf");
+        Require(await viewer.SignDigitally(certificate, signedCopy, "MoDocs test") && File.Exists(signedCopy), "Digitally sign a copy");
+        var comparison = await viewer.CompareWith(signedCopy);
+        var compared = ((System.Collections.IEnumerable)comparison["pages"]).Cast<Dictionary<string, object>>().ToList();
+        Require(compared.Count == 8 && compared.All(p => (string)p["status"] == "same"), "Signing does not change page content");
+        Require(await shell.CloseDocument(shell.Current), "Close signed source");
+        Require(File.ReadAllBytes(source).SequenceEqual(original), "Original unchanged by signing");
+        Require(await shell.OpenDocument(signedCopy), "Open signed copy " + shell.LastError);
+        var checks = await shell.Current.PdfView.VerifySignatures();
+        Require(checks.Count == 1 && checks[0].Supported && checks[0].Intact && checks[0].WholeFile && checks[0].Signer.Contains("MoDocs Test Signer"),
+            "Signature verifies offline");
+        Require(await shell.CloseDocument(shell.Current), "Close signed copy");
+        File.WriteAllBytes(Path.Combine(evidence, "pdf-signer.cer"), certificate.Export(X509ContentType.Cert));
+        Console.WriteLine("PASS PDF protection, watermark, numbers, redaction, handwriting, forms and digital signature");
     }
 
     static async Task CheckNew(Shell shell, string evidence) {
@@ -3367,6 +3496,7 @@ internal static class WorkspaceSmoke
                 else if (args[0]=="pdf-edit") {
                     await CheckBilingual(shell,args[1],args[2]);
                     await CheckPdfEdits(shell,args[1],args[2]);
+                    await CheckPdfAdvanced(shell,args[1],args[2]);
                 }
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");

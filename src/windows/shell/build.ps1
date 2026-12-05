@@ -20,7 +20,8 @@ Expand-Archive $oleWheel "$app/controller"
 # R12: qpdf through pikepdf (protection, cleaning, compression, signature preparation).
 foreach ($pin in @(
     @{Name='pikepdf'; Url='https://files.pythonhosted.org/packages/95/a0/125a50aeff58be0d5e6b44abc02b0064b1fe15b7e1ec36312b4be32cb61b/pikepdf-10.18.4-cp312-cp312-win_amd64.whl'; Hash='ebb5f825f5eaf4f444771055921b83a715b8ce60ad4f62381819dda989ee656c'},
-    @{Name='packaging'; Url='https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl'; Hash='81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2'})) {
+    @{Name='packaging'; Url='https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl'; Hash='81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2'},
+    @{Name='fonttools'; Url='https://files.pythonhosted.org/packages/43/ef/3575cacafe63d7d78b639e815bb3637cd0a66c6365efc5aed636a92cdb12/fonttools-4.69.1-py3-none-any.whl'; Hash='20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835'})) {
     $pinned = Join-Path $Work "$($pin.Name).zip"
     curl.exe --fail --location --silent --show-error --max-time 120 --output $pinned $pin.Url
     if ((Get-FileHash $pinned).Hash -ne $pin.Hash) { throw "Unexpected $($pin.Name) wheel digest" }

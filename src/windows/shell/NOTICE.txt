@@ -42,3 +42,8 @@ are included under controller/pikepdf-10.18.4.dist-info/licenses and
 controller/packaging-26.4.dist-info/licenses.
 Sources: https://github.com/pikepdf/pikepdf, https://github.com/qpdf/qpdf and
 https://pypi.org/project/pikepdf/10.18.4/ (MPL-2.0 source availability).
+
+Fonts that MoDocs embeds for watermarks, page numbers and searchable redaction
+text are reduced to the glyphs actually used with the unmodified fontTools 4.69.1
+wheel (MIT). Its license is under controller/fonttools-4.69.1.dist-info/licenses.
+Source: https://github.com/fonttools/fonttools

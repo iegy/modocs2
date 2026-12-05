@@ -204,6 +204,38 @@ class StampAndRedactionTest(unittest.TestCase):
             self.assertNotIn("4417", extracted)
             self.assertIn("Footer stays", extracted)
 
+    def test_redacting_one_word_keeps_the_rest_of_the_line_searchable(self):
+        data = text_pdf(["Name: Mohammed account 4417 end"])
+        doc = pdf_pages.load(data)
+        text = page_text(doc, 0)
+        start = text.index("4417")
+        pdf_advanced.redact(doc, 0, pdf_advanced.text_boxes(doc, 0, start, start + 4))
+        saved = pdf_secure.finalize(pdf_pages.to_bytes(doc))
+        doc.close()
+        reopened = pdfium.PdfDocument(saved)
+        after = page_text(reopened, 0)
+        reopened.close()
+        self.assertNotIn("4417", after)
+        self.assertIn("Name: Mohammed account", after)
+        self.assertIn("end", after)
+        self.assertFalse(b"4417" in all_stream_bytes(saved), "redacted digits in file")
+
+    def test_embedded_fonts_are_shared_and_subset(self):
+        doc = pdf_pages.load(FIXTURE.read_bytes())
+        pdf_advanced.watermark(doc, list(range(8)), "نسخة مراجعة")
+        pdf_advanced.number_pages(doc, list(range(8)), "page-n-of-ar", "arabic")
+        full = pdf_pages.to_bytes(doc)
+        doc.close()
+        data = pdf_secure.finalize(full)
+        self.assertLess(len(data), len(full) // 3)
+        with pikepdf.open(io.BytesIO(data)) as pdf:
+            files = {o.objgen for o in pdf.objects if isinstance(o, pikepdf.Dictionary) and "/FontFile2" in o
+                     for o in [o.FontFile2]}
+        self.assertEqual(len(files), 1)
+        out = pdfium.PdfDocument(data)
+        self.assertIn("٨", page_text(out, 0))
+        out.close()
+
     def test_handwritten_stamp_is_upright_image_with_transparency(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "stamp.raw")
@@ -218,7 +250,7 @@ class StampAndRedactionTest(unittest.TestCase):
             data = pdf_secure.finalize(pdf_pages.to_bytes(doc))
             doc.close()
             with pikepdf.open(io.BytesIO(data)) as pdf:
-                images = list(pdf.pages[0].images.values())
+                images = [x for x in pdf.pages[0].Resources.XObject.values() if x.get("/Subtype") == "/Image"]
                 self.assertEqual(len(images), 1)
                 self.assertIn("/SMask", images[0])
             path.write_bytes(b"MOIMG1" + (5000).to_bytes(4, "little") + (1).to_bytes(4, "little"))

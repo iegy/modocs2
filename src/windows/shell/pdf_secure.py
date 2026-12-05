@@ -2,7 +2,9 @@
 
 Everything works on in-memory bytes; publication stays in session_files.
 """
+import hashlib
 import io
+import logging
 import re
 import secrets
 
@@ -133,6 +135,123 @@ def _strip(pdf, metadata, attachments, javascript):
                     del field["/AA"]
 
 
+# Fonts MoDocs embeds for watermarks, page numbers and searchable redaction
+# text (PDFium embeds the whole file). Only these are compacted; fonts that
+# came with the document are never altered.
+OWN_FONTS = {"Tahoma", "Arial", "ArialMT", "SegoeUI", "DejaVuSans"}
+
+
+def _own_fonts(pdf):
+    reserved = set()
+    try:
+        reserved = {f.objgen for f in pdf.Root.AcroForm.DR.Font.values()}
+    except (AttributeError, KeyError, TypeError):
+        pass
+    found = {}
+    for obj in pdf.objects:
+        if not isinstance(obj, pikepdf.Dictionary) or obj.get("/Type") != "/Font" or obj.get("/Subtype") != "/Type0":
+            continue
+        base = str(obj.get("/BaseFont", "/"))[1:]
+        if obj.objgen in reserved or base not in OWN_FONTS or "/DescendantFonts" not in obj:
+            continue
+        cid = obj.DescendantFonts[0]
+        descriptor = cid.get("/FontDescriptor")
+        if (cid.get("/Subtype") != "/CIDFontType2" or descriptor is None or "/FontFile2" not in descriptor
+                or cid.get("/CIDToGIDMap", pikepdf.Name.Identity) != pikepdf.Name.Identity):
+            continue
+        found[obj.objgen] = obj
+    return found
+
+
+def _strings(operands):
+    for item in operands:
+        if isinstance(item, pikepdf.String):
+            yield bytes(item)
+        elif isinstance(item, pikepdf.Array):
+            yield from _strings(item)
+
+
+def _glyphs_used(pdf, fonts):
+    """Identity-H glyph ids shown with each of our fonts, across page content,
+    form XObjects and annotation appearances."""
+    used = {key: {0} for key in fonts}
+    seen = set()
+
+    def walk(owner, resources):
+        names = {}
+        try:
+            for name, font in resources.get("/Font", {}).items():
+                if font.objgen in fonts:
+                    names[name] = font.objgen
+        except AttributeError:
+            pass
+        current = None
+        for operands, operator in pikepdf.parse_content_stream(owner):
+            op = str(operator)
+            if op == "Tf" and operands:
+                current = names.get(str(operands[0]))
+            elif current is not None and op in ("Tj", "TJ", "'", '"'):
+                for text in _strings(operands):
+                    used[current].update(int.from_bytes(text[i:i + 2], "big") for i in range(0, len(text) - 1, 2))
+            elif op == "Do" and operands and resources is not None:
+                xobj = resources.get("/XObject", {}).get(str(operands[0]))
+                if isinstance(xobj, pikepdf.Stream) and xobj.get("/Subtype") == "/Form" and xobj.objgen not in seen:
+                    seen.add(xobj.objgen)
+                    walk(xobj, xobj.get("/Resources", resources))
+
+    for page in pdf.pages:
+        walk(page, page.obj.get("/Resources", pikepdf.Dictionary()))
+        for annot in page.obj.get("/Annots", []):
+            normal = annot.get("/AP", {}).get("/N") if isinstance(annot, pikepdf.Dictionary) else None
+            streams = [normal] if isinstance(normal, pikepdf.Stream) else \
+                list(normal.values()) if isinstance(normal, pikepdf.Dictionary) else []
+            for stream in streams:
+                if isinstance(stream, pikepdf.Stream) and stream.objgen not in seen:
+                    seen.add(stream.objgen)
+                    walk(stream, stream.get("/Resources", pikepdf.Dictionary()))
+    return used
+
+
+def _compact_fonts(pdf):
+    """Share identical copies of our fonts and keep only the glyphs shown.
+    Glyph ids are retained, so existing content needs no rewriting. Any
+    failure leaves the fonts as they are."""
+    try:
+        fonts = _own_fonts(pdf)
+        if not fonts:
+            return
+        used = _glyphs_used(pdf, fonts)
+        shared = {}
+        for key, font in fonts.items():
+            descriptor = font.DescendantFonts[0].FontDescriptor
+            digest = hashlib.sha256(descriptor.FontFile2.read_raw_bytes()).hexdigest()
+            if digest in shared:
+                descriptor.FontFile2 = shared[digest][0]
+            else:
+                shared[digest] = (descriptor.FontFile2, set())
+            shared[digest][1].update(used[key])
+        from fontTools import subset, ttLib
+        logging.getLogger("fontTools").setLevel(logging.ERROR)
+        for stream, glyphs in shared.values():
+            font = ttLib.TTFont(io.BytesIO(stream.read_bytes()))
+            options = subset.Options()
+            options.retain_gids = True
+            options.notdef_outline = True
+            options.hinting = False
+            options.layout_features = []
+            options.name_IDs = ["*"]
+            options.drop_tables += ["DSIG", "GSUB", "GPOS", "GDEF", "kern"]
+            subsetter = subset.Subsetter(options)
+            subsetter.populate(gids=sorted(g for g in glyphs if g < font["maxp"].numGlyphs))
+            subsetter.subset(font)
+            output = io.BytesIO()
+            font.save(output)
+            stream.write(output.getvalue())
+            stream.Length1 = len(output.getvalue())
+    except Exception:  # noqa: BLE001 - compaction is an optimisation only
+        return
+
+
 def finalize(data, password=None, owner=None, compress=False, metadata=False, attachments=False, javascript=False):
     """Apply the chosen output options. Without a password the output is
     unencrypted. AES-256 (R6) is used for protection."""
@@ -140,6 +259,7 @@ def finalize(data, password=None, owner=None, compress=False, metadata=False, at
     owner = _check_password(owner)
     with pikepdf.open(io.BytesIO(data)) as pdf:
         _strip(pdf, metadata, attachments, javascript)
+        _compact_fonts(pdf)
         options = {}
         if compress:
             options.update(object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True,

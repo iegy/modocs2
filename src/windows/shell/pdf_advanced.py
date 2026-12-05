@@ -313,13 +313,76 @@ def text_boxes(doc, index, start, end):
         page.close()
 
 
+def _address(handle):
+    return ctypes.cast(handle, ctypes.c_void_p).value
+
+
+def _surviving_runs(page, areas, removed):
+    """Characters of removed text objects that lie outside every area, grouped
+    into runs (same object, consecutive) with their union box."""
+    text = raw.FPDFText_LoadPage(page.raw)
+    runs = []
+    try:
+        current = None
+        l, r, b, t = (ctypes.c_double() for _ in range(4))
+        for i in range(min(raw.FPDFText_CountChars(text), 60000)):
+            owner = _address(raw.FPDFText_GetTextObject(text, i))
+            if owner not in removed or raw.FPDFText_IsGenerated(text, i) == 1:
+                current = None
+                continue
+            code = raw.FPDFText_GetUnicode(text, i)
+            if not raw.FPDFText_GetCharBox(text, i, l, r, b, t):
+                current = None
+                continue
+            box = (l.value, b.value, r.value, t.value)
+            if any(_intersects(box, a) for a in areas):
+                current = None
+                continue
+            if current is None or current["owner"] != owner:
+                current = dict(owner=owner, chars=[], box=None)
+                runs.append(current)
+            current["chars"].append(chr(code) if 0 < code < 0x110000 else " ")
+            if not chr(code).isspace() and box[2] > box[0] and box[3] > box[1]:
+                old = current["box"]
+                current["box"] = box if old is None else (min(old[0], box[0]), min(old[1], box[1]),
+                                                          max(old[2], box[2]), max(old[3], box[3]))
+    finally:
+        raw.FPDFText_ClosePage(text)
+    return [("".join(run["chars"]).strip(), run["box"]) for run in runs if run["box"] and "".join(run["chars"]).strip()]
+
+
+def _invisible_text(doc, page, fonts, value, box):
+    """Searchable, invisible text fitted to box; visible pixels come from the raster."""
+    if all(ord(c) < 256 for c in value):
+        obj = raw.FPDFPageObj_NewTextObj(doc.raw, b"Helvetica", ctypes.c_float(10))
+    else:
+        if not fonts:
+            fonts.append(_Font(doc))
+        obj = raw.FPDFPageObj_CreateTextObj(doc.raw, fonts[0].handle, ctypes.c_float(10))
+    if not obj:
+        return
+    raw.FPDFText_SetText(obj, wide(value))
+    try:
+        l0, b0, r0, t0 = _bounds(obj)
+    except ValueError:
+        raw.FPDFPageObj_Destroy(obj)
+        return
+    left, bottom, right, top = box
+    sx, sy = (right - left) / max(r0 - l0, 0.01), (top - bottom) / max(t0 - b0, 0.01)
+    raw.FPDFPageObj_Transform(obj, sx, 0, 0, sy, left - l0 * sx, bottom - b0 * sy)
+    raw.FPDFTextObj_SetTextRenderMode(obj, raw.FPDF_TEXTRENDERMODE_INVISIBLE)
+    raw.FPDFPage_InsertObject(page.raw, obj)
+
+
 def redact(doc, index, rects):
     """Irreversibly remove content under rects (user space [l, b, r, t]).
 
     The page is rebuilt from a raster with the areas painted black. Text that
-    does not touch any area stays as invisible, searchable text; text objects
-    touching an area, all vector paths, images and form XObjects are removed.
-    Annotations touching an area are removed."""
+    does not touch any area stays as invisible, searchable text. Text objects
+    touching an area are removed; their characters outside every area are
+    re-added as invisible text so the rest of the line stays searchable. All
+    vector paths, images and form XObjects are removed (they survive only as
+    raster pixels). Annotations touching an area are removed."""
     if not isinstance(rects, list) or not 1 <= len(rects) <= 500:
         raise ValueError("Invalid redaction areas")
     areas = []
@@ -344,16 +407,19 @@ def redact(doc, index, rects):
                 y1 = min(bitmap.height, int(math.ceil((ct - b) * REDACTION_SCALE)) + 1)
                 if x1 > x0 and y1 > y0:
                     raw.FPDFBitmap_FillRect(bitmap.raw, x0, y0, x1 - x0, y1 - y0, 0xFF000000)
+            removed = set()
+            for slot in range(raw.FPDFPage_CountObjects(page.raw)):
+                obj = raw.FPDFPage_GetObject(page.raw, slot)
+                if raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT:
+                    try:
+                        if any(_intersects(_bounds(obj), a) for a in areas):
+                            removed.add(_address(obj))
+                    except ValueError:
+                        removed.add(_address(obj))
+            survivors = _surviving_runs(page, areas, removed)
             for slot in reversed(range(raw.FPDFPage_CountObjects(page.raw))):
                 obj = raw.FPDFPage_GetObject(page.raw, slot)
-                kind = raw.FPDFPageObj_GetType(obj)
-                keep = False
-                if kind == raw.FPDF_PAGEOBJ_TEXT:
-                    try:
-                        bounds = _bounds(obj)
-                        keep = not any(_intersects(bounds, a) for a in areas)
-                    except ValueError:
-                        keep = False
+                keep = raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT and _address(obj) not in removed
                 if keep:
                     raw.FPDFTextObj_SetTextRenderMode(obj, raw.FPDF_TEXTRENDERMODE_INVISIBLE)
                 elif raw.FPDFPage_RemoveObject(page.raw, obj):
@@ -365,6 +431,13 @@ def redact(doc, index, rects):
             raw.FPDFImageObj_SetMatrix(image, ctypes.c_double(cr - cl), ctypes.c_double(0), ctypes.c_double(0),
                                        ctypes.c_double(ct - cb), ctypes.c_double(cl), ctypes.c_double(cb))
             raw.FPDFPage_InsertObject(page.raw, image)
+            fonts = []
+            try:
+                for value, box in survivors:
+                    _invisible_text(doc, page, fonts, value, box)
+            finally:
+                for font in fonts:
+                    font.close()
         finally:
             bitmap.close()
         for slot in reversed(range(raw.FPDFPage_GetAnnotCount(page.raw))):
