@@ -121,7 +121,40 @@ def validate(recipe):
         if not isinstance(patterns, list) or len(patterns) > 50 or not all(isinstance(p, str) and len(p) < 200 for p in patterns):
             raise RecipeError("BadParameter")
         result[key] = patterns
+    for key in ("source", "destination"):
+        value = recipe.get(key) or ""
+        if not isinstance(value, str) or len(value) > 1000:
+            raise RecipeError("BadParameter")
+        result[key] = value.strip()
+    result["watch"] = bool(recipe.get("watch", False))
+    schedule = recipe.get("schedule")
+    if schedule:
+        if not isinstance(schedule, dict) or schedule.get("every") not in ("day", "week") or \
+                not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(schedule.get("time", ""))) or \
+                (schedule["every"] == "week" and schedule.get("day") not in DAYS):
+            raise RecipeError("BadSchedule")
+        schedule = {"every": schedule["every"], "time": schedule["time"], "day": schedule.get("day", "MON")}
+    result["schedule"] = schedule or None
+    if result["watch"] or result["schedule"]:
+        check_folders(result["source"], result["destination"])
     return result
+
+
+DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+
+def _folder_key(path):
+    return unicodedata.normalize("NFC", os.path.normpath(os.path.abspath(path))).casefold().rstrip("\\/") + os.sep
+
+
+def check_folders(source, destination):
+    """Unattended runs need both folders, and neither may contain the other,
+    so results can never be picked up again as new input."""
+    if not source or not destination or not os.path.isabs(source) or not os.path.isabs(destination):
+        raise RecipeError("FoldersRequired")
+    a, b = _folder_key(source), _folder_key(destination)
+    if a.startswith(b) or b.startswith(a):
+        raise RecipeError("FoldersOverlap")
 
 
 def matches(when, name, size):
@@ -439,6 +472,10 @@ def delete(folder, recipe_id):
         (Path(folder) / f"recipe-{recipe_id}.json").unlink()
     except FileNotFoundError:
         raise RecipeError("NotFound") from None
+    try:
+        (Path(folder) / f"seen-{recipe_id}.json").unlink()
+    except FileNotFoundError:
+        pass
 
 
 def record_run(folder, entry):
@@ -470,3 +507,59 @@ def clean_stages(folder, keep=()):
         shutil.rmtree(stage, ignore_errors=True)
         removed += 1
     return removed
+
+
+# ------------------------------------------------- unattended runs (ledger)
+
+TRANSIENT = re.compile(r"^(?:~\$|\.mo-batch-|\.~lock\.)|\.(?:tmp|part|crdownload|partial|download)$", re.IGNORECASE)
+SETTLE = 3.0  # seconds a file must be unchanged before an unattended run takes it
+
+
+def _ledger(folder, recipe_id):
+    if not re.fullmatch(r"[0-9a-f]{12}", recipe_id or ""):
+        raise RecipeError("BadRecipe")
+    return Path(folder) / f"seen-{recipe_id}.json"
+
+
+def _seen(folder, recipe_id):
+    path = _ledger(folder, recipe_id)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _fingerprint(entry):
+    return [entry.size, int(entry.mtime)]
+
+
+def pending(folder, recipe_id, entries, now=None):
+    """Files an unattended run should take: not processed before by this
+    recipe (same relative path, size and time), not a temporary or partial
+    download, and unchanged for a few seconds. Returns (ready, waiting)."""
+    seen = _seen(folder, recipe_id)
+    now = time.time() if now is None else now
+    ready, waiting = [], 0
+    for entry in entries:
+        if TRANSIENT.search(entry.name) or seen.get(_key(entry.rel)) == _fingerprint(entry):
+            continue
+        if now - entry.mtime < SETTLE:
+            waiting += 1
+            continue
+        ready.append(entry)
+    return ready, waiting
+
+
+def mark_seen(folder, recipe_id, entries, replace=False):
+    """Record files as processed (or, with replace, as the starting point when
+    watching is turned on, so only files added later are taken)."""
+    seen = {} if replace else _seen(folder, recipe_id)
+    for entry in entries:
+        seen[_key(entry.rel)] = _fingerprint(entry)
+    _store(folder)
+    _write_json(_ledger(folder, recipe_id), seen)
+    return len(seen)
+
+
+def _key(rel):
+    return unicodedata.normalize("NFC", str(rel).replace("\\", "/")).casefold()

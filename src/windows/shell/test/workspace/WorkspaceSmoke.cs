@@ -1468,6 +1468,37 @@ internal static class WorkspaceSmoke
 
         ((Button)named("autoHistory")).PerformClick();
         await Wait(() => ((ListView)named("autoResults")).VirtualListSize > 0, "History lists the run: " + summary.Text);
+        // Opt-in automatic runs: a weekly Windows scheduled task and watching
+        // the folder while MoDocs is open, taking only files added later.
+        Func<string> recipeId = () => (string)((List<Dictionary<string, object>>)recipes.Tag)
+            .Single(r => (string)r["name"] == recipeName)["id"];
+        ((CheckBox)named("autoWatch")).Checked = true;
+        ((ComboBox)named("autoSchedule")).SelectedIndex = 2;
+        ((ComboBox)named("autoDay")).SelectedIndex = 4;
+        shell.BeginInvoke((Action)((Button)named("autoSave")).PerformClick);
+        await Wait(() => Application.OpenForms["AutomationConsent"] != null, "Automatic runs ask first");
+        ((Button)Application.OpenForms["AutomationConsent"].Controls.Find("confirm", true).Single()).PerformClick();
+        await Wait(() => summary.Text.EndsWith(text("It will run automatically and take only files it has not processed before.", false)) ||
+            summary.Text.EndsWith(text("It will run automatically and take only files it has not processed before.", true)), "Automatic runs on: " + summary.Text, 30000);
+        string id = recipeId();
+        string task = Shell.ScheduledCommand(id);
+        Require(task != null && task.Contains("--run-recipe " + id) && task.Contains("Friday"), "Weekly scheduled task created: " + task);
+        Require(shell.WatchCount == 1, "Folder watched while MoDocs is open");
+        Require(await shell.RunUnattended(id, "schedule") == "nothing", "A scheduled run skips files already processed: " + shell.LastAutomationResult);
+        File.Copy(Path.Combine(root, "photo1.jpg"), Path.Combine(root, "photo3.jpg"));
+        await Wait(() => File.Exists(Path.Combine(output, "photo3 ٠١.jpg")), "Watched folder processes the new photo: " + shell.LastAutomationResult, 90000);
+        await Wait(() => shell.LastAutomationResult == "done", "Watched run finished: " + shell.LastAutomationResult, 30000);
+        Require(Directory.GetFiles(output).Length == 5, "Only the new file was processed: " + String.Join(", ", Directory.GetFiles(output).Select(Path.GetFileName)));
+        using (var photo = new Bitmap(Path.Combine(output, "photo3 ٠١.jpg")))
+            Require(photo.Width == 60 && photo.Height == 30, "Watched copy resized: " + photo.Size);
+        ((CheckBox)named("autoWatch")).Checked = false;
+        ((ComboBox)named("autoSchedule")).SelectedIndex = 0;
+        ((Button)named("autoSave")).PerformClick();
+        await Wait(() => shell.WatchCount == 0 && !Shell.HasScheduledTask(id), "Turning automatic runs off removes the task and the watch", 30000);
+        File.Copy(Path.Combine(root, "photo2.jpg"), Path.Combine(root, "photo4.jpg"));
+        await Task.Delay(6000);
+        Require(!Directory.GetFiles(output).Any(f => f.Contains("photo4")), "No run after watching stopped");
+
         recipes.SelectedIndex = recipes.Items.Cast<object>().ToList().FindIndex(i => i.ToString() == "★ " + recipeName);
         shell.BeginInvoke((Action)((Button)named("autoDeleteRecipe")).PerformClick);
         await Wait(() => Application.OpenForms["AutomationDelete"] != null, "Delete prompt");
@@ -1476,7 +1507,7 @@ internal static class WorkspaceSmoke
         Capture(shell, evidence, "automation-result");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoAutomation"] == null, "Close Mo Automation");
-        Console.WriteLine("PASS Mo Automation: assistant refused and asked, built Arabic steps, builder rule and reorder, recipe saved, chain published resized, numbered and cleaned copies");
+        Console.WriteLine("PASS Mo Automation: assistant refused and asked, built Arabic steps, builder rule and reorder, recipe saved, chain published resized, numbered and cleaned copies, weekly task and folder watch took only the new file");
     }
 
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {

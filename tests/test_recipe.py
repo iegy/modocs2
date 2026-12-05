@@ -146,6 +146,47 @@ class Storage(unittest.TestCase):
             self.assertEqual(r.clean_stages(folder), 1)
 
 
+class Unattended(unittest.TestCase):
+    def test_folders_and_schedule_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = os.path.join(tmp, "in"), os.path.join(tmp, "out")
+            steps = [{"op": "office_pdf"}]
+            ok = r.validate({"steps": steps, "watch": True, "source": src, "destination": out,
+                             "schedule": {"every": "week", "time": "21:30", "day": "FRI"}})
+            self.assertEqual(ok["schedule"], {"every": "week", "time": "21:30", "day": "FRI"})
+            for bad, code in [({"watch": True, "source": src}, "FoldersRequired"),
+                              ({"watch": True, "source": src, "destination": os.path.join(src, "x")}, "FoldersOverlap"),
+                              ({"watch": True, "source": os.path.join(out, "in"), "destination": out}, "FoldersOverlap"),
+                              ({"schedule": {"every": "day", "time": "25:00"}, "source": src, "destination": out}, "BadSchedule"),
+                              ({"schedule": {"every": "hour", "time": "10:00"}}, "BadSchedule")]:
+                with self.assertRaises(r.RecipeError) as raised:
+                    r.validate(dict(bad, steps=steps))
+                self.assertEqual(str(raised.exception), code)
+            self.assertIsNone(r.validate({"steps": steps})["schedule"])
+
+    def test_ledger_takes_each_file_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, store = Path(tmp, "in"), Path(tmp, "store")
+            root.mkdir()
+            old = time.time() - 60
+            for name in ("a.docx", "~$a.docx", "b.pdf.crdownload", "c.pdf"):
+                (root / name).write_bytes(b"x")
+                os.utime(root / name, (old, old))
+            (root / "fresh.pdf").write_bytes(b"y")
+            rid = "0123456789ab"
+            ready, waiting = r.pending(store, rid, be.scan(root))
+            self.assertEqual(([e.name for e in ready], waiting), (["a.docx", "c.pdf"], 1))
+            r.mark_seen(store, rid, ready)
+            self.assertEqual(r.pending(store, rid, be.scan(root))[0], [])
+            (root / "c.pdf").write_bytes(b"changed")
+            os.utime(root / "c.pdf", (old + 5, old + 5))
+            self.assertEqual([e.name for e in r.pending(store, rid, be.scan(root))[0]], ["c.pdf"])
+            r.mark_seen(store, rid, be.scan(root), replace=True)
+            self.assertEqual(r.pending(store, rid, be.scan(root), now=time.time() + 10)[0], [])
+            with self.assertRaises(r.RecipeError):
+                r.pending(store, "../x", [])
+
+
 class WorkerChain(unittest.TestCase):
     def test_step_run_skips_shell_items(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -178,6 +219,12 @@ class WorkerChain(unittest.TestCase):
                     time.sleep(0.02)
                 self.assertEqual((status["state"], status["succeeded"]), ("done", 1))
                 self.assertEqual(sorted(os.listdir(out)), ["b.txt"])
+                pend = call(cmd="pending", store=str(base / "r"), id="0123456789ab", root=str(root))
+                self.assertEqual(sorted(pend["files"]) if pend["waiting"] == 0 else ["a.jpg", "b.txt"], ["a.jpg", "b.txt"])
+                call(cmd="mark_seen", store=str(base / "r"), id="0123456789ab", root=str(root), files=["b.txt"])
+                only = call(cmd="plan", kind="step", root=str(root), destination=str(base / "out2"), only=["a.jpg"],
+                            step={"op": "rename", "params": {"prefix": "x-"}})
+                self.assertEqual(only["count"], 1)
                 bad = call(cmd="save_recipe", store=str(base / "r"), recipe={"steps": [{"op": "format_disk"}]})
                 self.assertEqual((bad["ok"], bad["detail"]), (False, "UnknownOperation"))
             finally:

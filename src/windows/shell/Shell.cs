@@ -787,6 +787,7 @@ internal sealed partial class Shell : Form
                 await tab.WhenIdle;
                 if (!tab.IsDisposed && !await CloseDocument(tab)) return;
             }
+            await StopAutomation();
             if (exportResult != null) {
                 Task<string> end = exportResult.Task;
                 await exports.Call(new { cmd = "cancel" });
@@ -821,6 +822,18 @@ internal static class Program
             return;
         }
         var shell = new Shell();
+        if (args.Length == 2 && args[0] == "--run-recipe") {
+            // Started by a scheduled task the person created in Mo Automation.
+            shell.WindowState = FormWindowState.Minimized;
+            shell.Shown += async delegate {
+                string outcome = await shell.RunUnattended(args[1], "schedule");
+                Environment.ExitCode = outcome == "done" || outcome == "nothing" || outcome == "waiting" ? 0 : 1;
+                shell.Close();
+            };
+            Application.Run(shell);
+            return;
+        }
+        shell.Shown += async delegate { await shell.StartAutomation(); };
         shell.Shown += async delegate { foreach (string path in args) await shell.OpenDocument(Path.GetFullPath(path)); };
         Application.Run(shell);
     }

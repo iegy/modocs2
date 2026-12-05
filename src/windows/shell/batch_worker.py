@@ -57,6 +57,9 @@ class Worker:
 
     def entries(self, req):
         found = be.scan(req["root"], bool(req.get("recursive")), req.get("include") or (), req.get("exclude") or ())
+        if req.get("only") is not None:  # an unattended run takes only the files it was given
+            only = {recipe._key(rel) for rel in req["only"]}
+            found = [entry for entry in found if recipe._key(entry.rel) in only]
         return be.sort_entries(found, req.get("sort", "name"), req.get("descending", False), req.get("manual"))
 
     def handle(self, req):
@@ -159,6 +162,12 @@ class Worker:
             return {}
         if cmd == "recipe_history":
             return {"runs": recipe.history(req["store"])[:100]}
+        if cmd == "pending":
+            ready, waiting = recipe.pending(req["store"], req["id"], self.entries(req))
+            return {"files": [entry.rel for entry in ready], "waiting": waiting}
+        if cmd == "mark_seen":
+            entries = self.entries(dict(req, only=req.get("files")))
+            return {"seen": recipe.mark_seen(req["store"], req["id"], entries, bool(req.get("replace")))}
         if cmd == "clean_stages":
             return {"removed": recipe.clean_stages(req["folder"])}
         if cmd == "recover":

@@ -34,6 +34,7 @@ internal sealed partial class Shell
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoDocs", "Recipes");
     static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean" };
     bool stagesCleaned;
+    int automationRuns;  // recipe runs in progress (window or unattended)
 
     internal static string RecipeStore { get { return recipeStore; } }
 
@@ -102,6 +103,12 @@ internal sealed partial class Shell
             case "NameRequired": return L("Name the recipe before saving.");
             case "BadParameter": case "BadRecipe": case "UnknownOperation": return L("The recipe has a value that is not allowed.");
             case "TooManyRecipes": return L("Up to 200 recipes can be saved.");
+            case "FoldersRequired": return L("Automatic runs need a source folder and a destination folder.");
+            case "FoldersOverlap": return L("For automatic runs, neither folder can be inside the other.");
+            case "BadSchedule": return L("Choose a valid time for the schedule.");
+            case "ScheduleFailed": return L("Windows did not accept the scheduled task.");
+            case "SchedulePathTooLong": return L("MoDocs is installed in a folder path too long for a scheduled task.");
+            case "AutomationDeclined": return L("Automatic runs were not turned on.");
             default: return BatchMessage(code);
         }
     }
@@ -151,7 +158,7 @@ internal sealed partial class Shell
     // worker; plain copies and PDF cleaning run in the worker, images and
     // Office files in the shell. Files that fail stay out of later steps.
     internal async Task<Dictionary<string, object>> RunRecipe(Dictionary<string, object> recipe, string source, string destination,
-        AutomationRun run) {
+        AutomationRun run, IList<string> only = null) {
         string runId = Guid.NewGuid().ToString("N").Substring(0, 12);
         string stages = Path.Combine(batchJournal, "stage-" + runId);
         var steps = ((IEnumerable)recipe["steps"]).Cast<Dictionary<string, object>>().ToList();
@@ -167,6 +174,7 @@ internal sealed partial class Shell
             labels[parts[0]] = L(parts[1]);
         }
         var reader = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        automationRuns++;
         try {
             for (int i = 0; i < steps.Count; i++) {
                 if (run.Cancelled) { state = "cancelled"; break; }
@@ -181,6 +189,7 @@ internal sealed partial class Shell
                     { "recursive", i == 0 ? recipe["recursive"] : true }, { "sort", "name" }, { "labels", labels },
                     { "include", i == 0 ? recipe["include"] : new object[0] }, { "exclude", i == 0 ? recipe["exclude"] : new object[0] },
                     { "collision", last ? recipe["collision"] : "suffix" } };
+                if (i == 0 && only != null) req["only"] = only;
                 var reply = await BatchWorker.Call(req);
                 if ((bool)reply["blocked"]) { state = "failed"; error = "PlanBlocked"; break; }
                 var plan = reader.Deserialize<Dictionary<string, object>>(File.ReadAllText((string)reply["plan_file"]));
@@ -257,6 +266,7 @@ internal sealed partial class Shell
             error = BatchDetail(ex);
         } finally {
             run.Current = null;
+            automationRuns--;
             TryDelete(stages);
         }
         return new Dictionary<string, object> { { "state", state }, { "error", error }, { "done", finalDone }, { "failed", failed },
@@ -377,6 +387,20 @@ internal sealed partial class Shell
                 new[] { L("Stop"), L("Skip the file"), L("Retry, then skip") }, L("If a file fails"));
             row(caption(L("If the name is taken")), collision, caption(L("If a file fails")), errors);
             row(null, recursive, null, null);
+            var watch = new CheckBox { Name = "autoWatch", Text = L("Watch the folder while MoDocs is open"), AutoSize = true };
+            var every = BatchChoice("autoSchedule", new[] { "", "day", "week" }, new[] { L("Not scheduled"), L("Every day"), L("Every week") },
+                L("Schedule"));
+            var day = BatchChoice("autoDay", new[] { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" },
+                new[] { L("Monday"), L("Tuesday"), L("Wednesday"), L("Thursday"), L("Friday"), L("Saturday"), L("Sunday") }, L("Day"));
+            var at = new DateTimePicker { Name = "autoTime", Format = DateTimePickerFormat.Custom, CustomFormat = "HH:mm", ShowUpDown = true,
+                Width = 90, AccessibleName = L("Time"), Value = DateTime.Today.AddHours(21) };
+            var timing = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            timing.Controls.AddRange(new Control[] { every, day, at });
+            tip.SetToolTip(watch, L("Automatic runs take only files the recipe has not processed before."));
+            row(caption(L("Run automatically")), watch, caption(L("Schedule")), timing);
+            Action scheduleChanged = delegate { day.Enabled = BatchKey(every) == "week"; at.Enabled = BatchKey(every) != ""; };
+            every.SelectedIndexChanged += delegate { scheduleChanged(); };
+            scheduleChanged();
 
             var rows = new List<string[]>();
             var results = new ListView { Name = "autoResults", Dock = DockStyle.Bottom, Height = 150, View = View.Details, VirtualMode = true,
@@ -416,7 +440,10 @@ internal sealed partial class Shell
             Func<Dictionary<string, object>> recipe = () => new Dictionary<string, object> {
                 { "name", name.Text.Trim() }, { "steps", steps }, { "recursive", recursive.Checked }, { "include", Patterns(include.Text) },
                 { "exclude", Patterns(exclude.Text) }, { "on_error", BatchKey(errors) }, { "collision", BatchKey(collision) },
-                { "favorite", favorite.Checked } };
+                { "favorite", favorite.Checked }, { "source", source.Text.Trim() }, { "destination", destination.Text.Trim() },
+                { "watch", watch.Checked }, { "schedule", BatchKey(every) == "" ? null : new Dictionary<string, object> {
+                    { "every", BatchKey(every) }, { "time", at.Value.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) },
+                    { "day", BatchKey(day) } } } };
 
             Action showSteps = null;
             Action buildEditor = delegate {
@@ -601,12 +628,27 @@ internal sealed partial class Shell
             };
             save.Click += async delegate {
                 try {
+                    var previous = recipes.Tag as List<Dictionary<string, object>>;
+                    var before = previous == null || loadedId == null ? null : previous.FirstOrDefault(r => (string)r["id"] == loadedId);
                     var reply = await BatchWorker.Call(new { cmd = "save_recipe", store = recipeStore, recipe = recipe(), id = loadedId });
                     loadedId = (string)reply["id"];
                     await loadRecipes();
                     var all = (List<Dictionary<string, object>>)recipes.Tag;
                     recipes.SelectedIndex = all.FindIndex(r => (string)r["id"] == loadedId);
-                    summary.Text = String.Format(L("Recipe “{0}” saved."), name.Text.Trim());
+                    string message = String.Format(L("Recipe “{0}” saved."), name.Text.Trim());
+                    string problem = await ApplyAutomation(loadedId, all[recipes.SelectedIndex], before);
+                    if (problem != null) {
+                        // Nothing runs automatically unless it was accepted and set up.
+                        watch.Checked = false;
+                        every.SelectedIndex = 0;
+                        await BatchWorker.Call(new { cmd = "save_recipe", store = recipeStore, recipe = recipe(), id = loadedId });
+                        await loadRecipes();
+                        recipes.SelectedIndex = ((List<Dictionary<string, object>>)recipes.Tag).FindIndex(r => (string)r["id"] == loadedId);
+                        await ApplyAutomation(loadedId, ((List<Dictionary<string, object>>)recipes.Tag)[recipes.SelectedIndex], null);
+                        message += " " + AutomationMessage(problem);
+                    } else if (watch.Checked || BatchKey(every) != "")
+                        message += " " + L("It will run automatically and take only files it has not processed before.");
+                    summary.Text = message;
                 } catch (Exception ex) { fail(ex); }
             };
             load.Click += delegate {
@@ -623,6 +665,15 @@ internal sealed partial class Shell
                 exclude.Text = String.Join("; ", ((IEnumerable)chosen["exclude"]).Cast<string>());
                 collision.SelectedIndex = Array.IndexOf((string[])collision.Tag, (string)chosen["collision"]);
                 errors.SelectedIndex = Array.IndexOf((string[])errors.Tag, (string)chosen["on_error"]);
+                source.Text = (string)chosen["source"];
+                destination.Text = (string)chosen["destination"];
+                watch.Checked = (bool)chosen["watch"];
+                var planned = chosen["schedule"] as Dictionary<string, object>;
+                every.SelectedIndex = planned == null ? 0 : Array.IndexOf((string[])every.Tag, (string)planned["every"]);
+                if (planned != null) {
+                    day.SelectedIndex = Math.Max(0, Array.IndexOf((string[])day.Tag, (string)planned["day"]));
+                    at.Value = DateTime.Today.Add(TimeSpan.Parse((string)planned["time"], System.Globalization.CultureInfo.InvariantCulture));
+                }
                 list.SelectedIndex = -1;
                 showSteps();
                 summary.Text = String.Format(L("Recipe “{0}” opened."), name.Text);
@@ -634,6 +685,7 @@ internal sealed partial class Shell
                 if (WorkspacePrompt("AutomationDelete", L("Mo Automation"),
                     String.Format(L("Delete the recipe “{0}”? Files are not affected."), chosen["name"]), "Delete recipe") != DialogResult.Yes) return;
                 try {
+                    await RemoveAutomation((string)chosen["id"]);
                     await BatchWorker.Call(new { cmd = "delete_recipe", store = recipeStore, id = chosen["id"] });
                     if ((string)chosen["id"] == loadedId) loadedId = null;
                     await loadRecipes();
@@ -671,6 +723,7 @@ internal sealed partial class Shell
                 try { await BatchWorker.Call(new { cmd = "preflight", recipe = r, root = source.Text }); }
                 catch (Exception ex) { fail(ex); return; }
                 if (destination.Text.Trim().Length == 0) { summary.Text = AutomationMessage("DestinationRequired"); return; }
+                if (automationRuns > 0) { summary.Text = AutomationMessage("Busy"); return; }
                 current = new AutomationRun();
                 active = true;
                 rows.Clear(); results.VirtualListSize = 0;
