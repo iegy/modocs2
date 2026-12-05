@@ -1,0 +1,14 @@
+# Fixtures are compared byte for byte on Linux after Windows runs; never
+# convert line endings in binary documents.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.odt binary
+*.ods binary
+*.odp binary
+*.doc binary
+*.xls binary
+*.ppt binary
