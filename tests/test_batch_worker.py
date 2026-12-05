@@ -67,6 +67,10 @@ class WorkerProtocol(unittest.TestCase):
         self.assertEqual([r["count"] for r in runs], [5])
         self.assertEqual(self.call(cmd="undo", journal=str(self.journal), id=runs[0]["id"])["restored"], 5)
         self.assertEqual(sorted(p.name for p in self.root.iterdir())[0], "صورة 0.jpg")
+        # After a run, a duplicate search reports its own result, not the run's.
+        self.assertTrue(self.call(cmd="duplicates", root=str(self.root))["ok"])
+        found = self.finish()
+        self.assertEqual((found["job"], found["groups"]), ("duplicates", 2))
 
     def test_duplicates_job(self):
         started = self.call(cmd="duplicates", root=str(self.root))

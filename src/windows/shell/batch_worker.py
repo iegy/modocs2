@@ -36,6 +36,7 @@ class Worker:
         self.runner = None
         self.search = None
         self.reports, self.reported = 0, None
+        self.latest = None  # status reports the job started last
 
     def report(self, owner, status, details, summary):
         """Status replies stay small (the shell's bridge caps a reply at 2 MB);
@@ -83,11 +84,13 @@ class Worker:
                 raise be.BatchError("ConfirmationRequired")
             self.runner = be.Runner(self.plan, req["journal"], req.get("on_error", "stop"))
             self.runner.start()
+            self.latest = "run"
             self.plan = None  # a plan runs once
             return self.handle({"cmd": "status"})
         if cmd == "duplicates":
             entries = self.entries(req)
             job = self.search = Job("duplicates")
+            self.latest = "search"
 
             def search():
                 try:
@@ -104,7 +107,7 @@ class Worker:
             threading.Thread(target=search, name="mo-duplicates", daemon=True).start()
             return job.status()
         if cmd == "status":
-            if self.search is not None and (self.runner is None or self.search.state == "running"):
+            if self.search is not None and self.latest == "search":
                 job = self.search
                 result = job.result if job.state == "done" else None
                 return self.report(job, job.status(), result, {} if result is None else {
