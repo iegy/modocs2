@@ -212,6 +212,28 @@ def _glyphs_used(pdf, fonts):
     return used
 
 
+def _to_unicode(cmap, gids):
+    """ToUnicode CMap for the glyphs shown. When several characters share a
+    glyph (Arabic-Indic and Persian digits in Tahoma, space and no-break
+    space) the lowest code point is used, so copying returns ٨ rather than ۸."""
+    best = {}
+    for code, gid in cmap.items():
+        if gid in gids and (gid not in best or code < best[gid]):
+            best[gid] = code
+    lines = ["/CIDInit /ProcSet findresource begin", "12 dict begin", "begincmap",
+             "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+             "/CMapName /Adobe-Identity-UCS def", "/CMapType 2 def",
+             "1 begincodespacerange", "<0000> <FFFF>", "endcodespacerange"]
+    pairs = sorted(best.items())
+    for start in range(0, len(pairs), 100):
+        chunk = pairs[start:start + 100]
+        lines.append(f"{len(chunk)} beginbfchar")
+        lines += [f"<{gid:04X}> <{chr(code).encode('utf-16-be').hex().upper()}>" for gid, code in chunk]
+        lines.append("endbfchar")
+    lines += ["endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end"]
+    return "\n".join(lines).encode("ascii")
+
+
 def _compact_fonts(pdf):
     """Share identical copies of our fonts and keep only the glyphs shown.
     Glyph ids are retained, so existing content needs no rewriting. Any
@@ -222,6 +244,7 @@ def _compact_fonts(pdf):
             return
         used = _glyphs_used(pdf, fonts)
         shared = {}
+        owners = {}
         for key, font in fonts.items():
             descriptor = font.DescendantFonts[0].FontDescriptor
             digest = hashlib.sha256(descriptor.FontFile2.read_raw_bytes()).hexdigest()
@@ -230,10 +253,15 @@ def _compact_fonts(pdf):
             else:
                 shared[digest] = (descriptor.FontFile2, set())
             shared[digest][1].update(used[key])
+            owners.setdefault(digest, []).append(font)
         from fontTools import subset, ttLib
         logging.getLogger("fontTools").setLevel(logging.ERROR)
-        for stream, glyphs in shared.values():
+        for digest, (stream, glyphs) in shared.items():
             font = ttLib.TTFont(io.BytesIO(stream.read_bytes()))
+            cmap = {code: font.getGlyphID(name) for code, name in (font.getBestCmap() or {}).items()}
+            mapping = _to_unicode(cmap, glyphs)
+            for owner in owners[digest]:
+                owner.ToUnicode = pdf.make_stream(mapping)
             options = subset.Options()
             options.retain_gids = True
             options.notdef_outline = True

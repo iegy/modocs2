@@ -128,6 +128,15 @@ class SecurityTest(unittest.TestCase):
         _, owner = pdf_secure.unlock(data, "owner-secret")
         self.assertTrue(owner["editable"] and owner["owner"])
 
+    def test_to_unicode_prefers_lowest_code_point(self):
+        cmap = {0x06F8: 7, 0x0668: 7, 0x41: 3, 0xA0: 9, 0x20: 9, 0x1F600: 11, 0x42: 4}
+        data = pdf_secure._to_unicode(cmap, {3, 7, 9, 11}).decode("ascii")
+        self.assertIn("<0007> <0668>", data)
+        self.assertIn("<0009> <0020>", data)
+        self.assertIn("<000B> <D83DDE00>", data)
+        self.assertNotIn("06F8", data)
+        self.assertNotIn("<0004>", data)
+
     def test_cleaning_and_compression(self):
         with pikepdf.open(FIXTURE) as pdf:
             pdf.docinfo["/Author"] = "Private Person"
