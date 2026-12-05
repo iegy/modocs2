@@ -2,7 +2,7 @@
 
 ## R13 · Mo Batch, then conversion and Mo Automation
 
-R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) merged through PR #4 after Windows run 47572918834. Part 2 (Office files to PDF, PDF cleaning and compression in batches) merged through PR #5 (672f465) after Windows run 47575668613. Part 3 (`feature/r13-automation-recipes`) adds Mo Automation.
+R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) merged through PR #4 after Windows run 47572918834. Part 2 (Office files to PDF, PDF cleaning and compression in batches) merged through PR #5 (672f465) after Windows run 47575668613. Part 3 (Mo Automation) merged through PR #6 (3dd9852) after Windows run 47579378701; the 100-document Word recipe took 45.6 s on Windows.
 
 - `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run. Copy items may carry an action (`copy`, `clean`, or `image`/`office` produced by the shell).
 - `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last. Recipe commands: `assist`, `preflight`, `recipes`, `save_recipe`, `delete_recipe`, `record_run`, `recipe_history`, `pending`, `mark_seen`, `clean_stages`; `plan` accepts `kind: step` and an explicit `only` file list.
