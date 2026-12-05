@@ -795,6 +795,7 @@ internal sealed partial class Shell : Form
             trimTimer.Dispose();
             await TrimIdle(true);
             await Task.Run((Action)exports.Dispose);
+            if (batchWorker != null) await Task.Run((Action)batchWorker.Dispose);
             recoveryTimer.Dispose();
             if(workspace!=null) SaveWorkspace(workspace);
             journal.Dispose();

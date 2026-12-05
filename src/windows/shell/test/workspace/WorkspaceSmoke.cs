@@ -1161,6 +1161,159 @@ internal static class WorkspaceSmoke
     // three kinds of true redaction, handwritten image, form filling, digital
     // signing with a Windows certificate and offline verification. The Linux
     // inspect-r12-pdf job re-checks the outputs with qpdf and Poppler.
+    // R13 Mo Batch: a copy rename with Arabic numerals, an in-place organize
+    // that is undone byte for byte, and a duplicate search that deletes nothing.
+    static async Task CheckBatch(Shell shell, string evidence) {
+        string root = Path.Combine(evidence, "batch-photos"), output = Path.Combine(evidence, "batch-copies");
+        Directory.CreateDirectory(root);
+        var originals = new Dictionary<string, byte[]>();
+        for (int i = 1; i <= 12; i++) originals["IMG_" + (100 + i) + ".jpg"] = System.Text.Encoding.UTF8.GetBytes("photo " + i + new string('x', i * 37));
+        originals["نسخة من IMG_101.jpg"] = originals["IMG_101.jpg"];
+        originals["تقرير.pdf"] = System.Text.Encoding.UTF8.GetBytes("%PDF-1.4 report");
+        originals["ملاحظات.docx"] = System.Text.Encoding.UTF8.GetBytes("PK notes");
+        int minute = 0;
+        foreach (var pair in originals) {
+            string file = Path.Combine(root, pair.Key);
+            File.WriteAllBytes(file, pair.Value);
+            File.SetLastWriteTime(file, new DateTime(2025, 3, 1, 9, 0, 0).AddMinutes(minute++));
+        }
+        Func<bool> untouched = () => Directory.GetDirectories(root).Length == 0 && Directory.GetFiles(root).Length == originals.Count &&
+            originals.All(pair => File.Exists(Path.Combine(root, pair.Key)) && File.ReadAllBytes(Path.Combine(root, pair.Key)).SequenceEqual(pair.Value));
+
+        var home = Children(shell).OfType<Button>().Single(b => b.Name == "moBatch");
+        Require(home.Visible, "Mo Batch is on Home");
+        shell.BeginInvoke((Action)home.PerformClick);
+        await Wait(() => Application.OpenForms["MoBatch"] != null, "Open Mo Batch from Home");
+        var box = Application.OpenForms["MoBatch"];
+        Func<string, Control> named = name => box.Controls.Find(name, true).Single();
+        var summary = (Label)named("batchSummary");
+        var preview = (ListView)named("batchPreview");
+        Button plan = (Button)named("batchPlan"), run = (Button)named("batchRun"), undo = (Button)named("batchUndo");
+        Func<string, bool, string> text = (label, arabic) => WorkspaceText.Get(label, arabic);
+        Func<string, bool> says = label => summary.Text.StartsWith(text(label, false)) || summary.Text.StartsWith(text(label, true));
+        Require(!run.Enabled && named("batchSource").AccessibilityObject.Name.Length > 0, "Nothing runs before a preview");
+        Func<Task> waitIdle = () => Wait(() => plan.Enabled && !named("batchProgress").Visible, "Batch finished: " + summary.Text, 60000);
+        Func<string, Task> confirm = async prompt => {
+            await Wait(() => Application.OpenForms[prompt] != null, "Prompt " + prompt);
+            ((Button)Application.OpenForms[prompt].Controls.Find("confirm", true).Single()).PerformClick();
+            await Wait(() => Application.OpenForms[prompt] == null, "Close " + prompt);
+        };
+
+        named("batchSource").Text = root;
+        named("batchInclude").Text = "*.jpg";
+        named("batchTemplate").Text = "رحلة-{n}";
+        ((ComboBox)named("batchDigits")).SelectedIndex = 1;
+        named("batchDestination").Text = Path.Combine(root, "inside");
+        plan.PerformClick();
+        await Wait(() => says("The destination cannot be inside the source folder."), "Refuse a destination inside the source: " + summary.Text);
+        Require(!run.Enabled && untouched(), "Refused plan changes nothing");
+
+        named("batchDestination").Text = output;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview the copy rename: " + summary.Text);
+        Require(preview.VirtualListSize == 13 && Path.GetFileName(preview.Items[0].SubItems[1].Text) == "رحلة-٠٠١.jpg" &&
+            Path.GetFileName(preview.Items[12].SubItems[1].Text) == "رحلة-٠١٣.jpg", "Preview lists Arabic-numbered names");
+        Capture(shell, evidence, "batch-preview");
+        named("batchTemplate").Text = "رحلة-{n}-";
+        Require(!run.Enabled && preview.VirtualListSize == 0, "Changing an option discards the preview");
+        named("batchTemplate").Text = "رحلة-{n}";
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview again");
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || says("Finished: {0} files done, {1} failed."), "Copy run started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 13, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 13, 0), "Copy rename result: " + summary.Text);
+        var copies = Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Require(copies.Length == 13 && copies[0] == "رحلة-٠٠١.jpg" && copies[12] == "رحلة-٠١٣.jpg" &&
+            !copies.Any(n => n.Contains(".mo-batch-")), "Copies carry Arabic numbers: " + String.Join(", ", copies));
+        Require(File.ReadAllBytes(Path.Combine(output, "رحلة-٠٠١.jpg")).SequenceEqual(originals["IMG_101.jpg"]) &&
+            File.GetLastWriteTime(Path.Combine(output, "رحلة-٠٠١.jpg")) == File.GetLastWriteTime(Path.Combine(root, "IMG_101.jpg")),
+            "Copies keep content and date");
+        Require(untouched(), "Copy mode leaves the originals as they were");
+
+        ((ComboBox)named("batchOperation")).SelectedIndex = 1;
+        named("batchInclude").Text = "";
+        ((RadioButton)named("batchInPlace")).Checked = true;
+        Require(!named("batchDestination").Enabled && !named("batchTemplate").Visible && named("batchBy").Visible, "Organize options");
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview in-place organize: " + summary.Text);
+        Require(preview.VirtualListSize == originals.Count, "Organize lists every file");
+        shell.BeginInvoke((Action)run.PerformClick);
+        await confirm("BatchConfirm");
+        await waitIdle();
+        var folders = Directory.GetDirectories(root).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Require(Directory.GetFiles(root).Length == 0 && folders.Length == 3 &&
+            Directory.GetFiles(Path.Combine(root, folders.Single(f => f == "Images" || f == "صور"))).Length == 13,
+            "Organized into type folders: " + String.Join(", ", folders) + " | " + summary.Text);
+        Capture(shell, evidence, "batch-organized");
+        shell.BeginInvoke((Action)undo.PerformClick);
+        await confirm("BatchUndo");
+        await Wait(() => untouched(), "Undo restores every name and byte: " + summary.Text, 30000);
+
+        ((ComboBox)named("batchOperation")).SelectedIndex = 2;
+        plan.PerformClick();
+        await Wait(() => !plan.Enabled || preview.VirtualListSize > 0, "Duplicate search started");
+        await waitIdle();
+        Require(preview.VirtualListSize == 2 && Enumerable.Range(0, 2).All(i => preview.Items[i].SubItems[0].Text.Contains("IMG_101.jpg")),
+            "One group of identical photos: " + summary.Text);
+        Require(untouched(), "Duplicate search deletes nothing");
+        Capture(shell, evidence, "batch-duplicates");
+
+        // Image copies: resized, turned upright, watermarked, metadata dropped.
+        string pictures = Path.Combine(evidence, "batch-pictures"), web = Path.Combine(evidence, "batch-web");
+        Directory.CreateDirectory(pictures);
+        using (var photo = new Bitmap(400, 200, PixelFormat.Format24bppRgb)) {
+            using (var g = Graphics.FromImage(photo)) { g.Clear(Color.SteelBlue); g.FillRectangle(Brushes.Orange, 0, 0, 40, 200); }
+            Func<int, short, byte[], PropertyItem> tag = (id, type, value) => {
+                var item = (PropertyItem)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(PropertyItem));
+                item.Id = id; item.Type = type; item.Len = value.Length; item.Value = value;
+                return item;
+            };
+            photo.SetPropertyItem(tag(0x0112, 3, new byte[] { 6, 0 }));
+            photo.SetPropertyItem(tag(0x010E, 2, System.Text.Encoding.ASCII.GetBytes("private caption\0")));
+            photo.Save(Path.Combine(pictures, "photo.jpg"), ImageFormat.Jpeg);
+        }
+        using (var logo = new Bitmap(300, 300, PixelFormat.Format32bppArgb)) logo.Save(Path.Combine(pictures, "logo.png"), ImageFormat.Png);
+        File.WriteAllText(Path.Combine(pictures, "notes.txt"), "not an image");
+        using (var check = Image.FromFile(Path.Combine(pictures, "photo.jpg")))
+            Require(check.PropertyIdList.Contains(0x0112) && check.PropertyIdList.Contains(0x010E), "Test photo carries orientation and a caption");
+        ((ComboBox)named("batchOperation")).SelectedIndex = 3;
+        Require(((RadioButton)named("batchCopy")).Checked && !named("batchInPlace").Enabled && named("batchWatermark").Visible, "Image copies only");
+        named("batchSource").Text = pictures;
+        named("batchDestination").Text = web;
+        named("batchTemplate").Text = "{name}-web";
+        ((NumericUpDown)named("batchMaxWidth")).Value = 100;
+        ((NumericUpDown)named("batchMaxHeight")).Value = 100;
+        named("batchWatermark").Text = "مسودة";
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview image copies: " + summary.Text);
+        Require(preview.VirtualListSize == 2 && summary.Text.Contains("1"), "Two images planned, the text file left out: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || File.Exists(Path.Combine(web, "photo-web.jpg")), "Image run started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 2, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 2, 0), "Image result: " + summary.Text);
+        using (var copy = new Bitmap(Path.Combine(web, "photo-web.jpg"))) {
+            Require(copy.Width == 50 && copy.Height == 100, "Photo turned upright and fitted: " + copy.Size);
+            Require(!copy.PropertyIdList.Contains(0x0112) && !copy.PropertyIdList.Contains(0x010E), "Copy has no orientation or caption");
+            var top = copy.GetPixel(25, 3);
+            Require(top.R > 200 && top.G > 100 && top.B < 120, "The orange edge is now on top: " + top);
+        }
+        using (var copy = new Bitmap(Path.Combine(web, "logo-web.png"))) {
+            Require(copy.Width == 100 && copy.Height == 100 && copy.GetPixel(2, 2).A == 0, "PNG keeps transparency");
+            bool stamped = false;
+            for (int y = 60; y < 100 && !stamped; y++) for (int x = 0; x < 100; x++) if (copy.GetPixel(x, y).A > 0) { stamped = true; break; }
+            Require(stamped, "Watermark drawn near the bottom");
+        }
+        Require(Directory.GetFiles(web).Length == 2 && File.ReadAllText(Path.Combine(pictures, "notes.txt")) == "not an image" &&
+            new FileInfo(Path.Combine(pictures, "photo.jpg")).Length > 0, "Only finished copies published; originals kept");
+        Capture(shell, evidence, "batch-images");
+        ((Button)named("cancel")).PerformClick();
+        await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted");
+    }
+
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
         string root = Path.GetFullPath(Path.Combine(fixtures, ".."));
         string source = Path.Combine(evidence, "pdf-advanced-source.pdf");
@@ -3507,6 +3660,7 @@ internal static class WorkspaceSmoke
                     await CheckPdfEdits(shell,args[1],args[2]);
                     await CheckPdfAdvanced(shell,args[1],args[2]);
                 }
+                else if (args[0]=="batch") await CheckBatch(shell,args[1]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {

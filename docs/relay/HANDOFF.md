@@ -1,6 +1,17 @@
 # Current handoff — Windows First (2026-12-05)
 
-## R11 and R12 · Mo PDF (stacked draft PRs)
+## R13 · Mo Batch, then conversion and Mo Automation
+
+R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 starts on `feature/r13-automation-batch` (PR #4) with Mo Batch.
+
+- `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run.
+- `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last.
+- `BatchTools.cs`: the Mo Batch window (Home → Local tools), fully localized.
+- Windows job `r13-batch` drives the window on both distributions (`client.ps1` `MODOCS_R13_BATCH`, `run.ps1 -BatchOnly`); `verified-packages` requires it on `feature/r13-*`.
+
+Next in R13: image resize/watermark and conversion/compression/metadata operations on verified adapters, then Mo Automation recipes, the bilingual supported-intent assistant, the visual builder with keyboard alternatives, scheduling and opt-in watching.
+
+## R11 and R12 · Mo PDF (merged)
 
 R10 (PR #1) and R11 (PR #2) are merged to develop with the owner's permission after green Windows runs. R12 (`feature/r12-advanced-pdf`, PR #3) follows once its Windows run is green.
 
@@ -10,7 +21,7 @@ R11 adds page organization, extract and split, highlight and notes, bounded undo
 
 R12 packages the pikepdf build for the Office runtime's Python 3.13 (staging now imports the PDF libraries with that interpreter) and writes its own ToUnicode map, so Arabic-Indic digits copy correctly with Tahoma. R12 adds the password prompt and view-only restricted PDFs, AES-256 protection and cleaning, watermark and Arabic page numbers, true redaction that keeps the rest of a touched line searchable, Mo Privacy Shield, forms, handwritten and digital signatures with offline verification, Mo Smart Compare and text export. Fonts MoDocs embeds are shared and subset with fontTools (pinned in `build.ps1` and CI requirements, credited in `NOTICE.txt`). The Windows job `r11-pdf-edit` runs the R12 checks with a temporary self-signed certificate; `inspect-r11-pdf` re-checks with qpdf, Poppler and pdfsig. Fidelity limits are in `FORMAT-MATRIX.md` under "PDF editing fidelity".
 
-Next: green Windows evidence for R11 and R12, then R13.
+R11 and R12 are merged (PRs #2 and #3).
 
 ## Active R10 · Mo Slides
 
