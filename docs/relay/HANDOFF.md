@@ -2,14 +2,14 @@
 
 ## R13 · Mo Batch, then conversion and Mo Automation
 
-R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 starts on `feature/r13-automation-batch` (PR #4) with Mo Batch.
+R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) is merged through PR #4 after Windows run 47572918834 passed every job. Part 2 (`feature/r13-office-pdf`) adds Office files to PDF in batches through the export service.
 
 - `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run.
 - `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last.
 - `BatchTools.cs`: the Mo Batch window (Home → Local tools), fully localized.
 - Windows job `r13-batch` drives the window on both distributions (`client.ps1` `MODOCS_R13_BATCH`, `run.ps1 -BatchOnly`); `verified-packages` requires it on `feature/r13-*`.
 
-Next in R13: image resize/watermark and conversion/compression/metadata operations on verified adapters, then Mo Automation recipes, the bilingual supported-intent assistant, the visual builder with keyboard alternatives, scheduling and opt-in watching.
+Next in R13: PDF compression and metadata cleaning in batches (pikepdf), then Mo Automation recipes, the bilingual supported-intent assistant, the visual builder with keyboard alternatives, scheduling and opt-in watching.
 
 ## R11 and R12 · Mo PDF (merged)
 
