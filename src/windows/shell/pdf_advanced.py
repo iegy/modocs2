@@ -258,6 +258,46 @@ def number_pages(doc, pages, style="n-of", digits="latin", position="bottom-cent
         font.close()
 
 
+MAX_STAMP_PIXELS = 4096 * 4096
+
+
+def read_stamp(path):
+    """Read a MoDocs raw BGRA stamp: b'MOIMG1', uint32 width, uint32 height, rows."""
+    data = Path(path).read_bytes()
+    if len(data) < 14 or data[:6] != b"MOIMG1":
+        raise ValueError("Invalid stamp image")
+    width, height = int.from_bytes(data[6:10], "little"), int.from_bytes(data[10:14], "little")
+    if not (0 < width <= 4096 and 0 < height <= 4096) or len(data) != 14 + width * height * 4:
+        raise ValueError("Invalid stamp image")
+    return width, height, data[14:]
+
+
+def stamp_image(doc, index, corners, path):
+    """Place a transparent BGRA image so it appears upright in the given
+    user-space corners (bottom-left, bottom-right, top-left)."""
+    width, height, pixels = read_stamp(path)
+    (x0, y0), (x1, y1), (x2, y2) = corners
+    if abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) < 4:
+        raise ValueError("Stamp area too small")
+    pdf_pages.check_pages(doc, [index])
+    page = doc[index]
+    buffer = (ctypes.c_ubyte * len(pixels)).from_buffer_copy(pixels)
+    bitmap = raw.FPDFBitmap_CreateEx(width, height, raw.FPDFBitmap_BGRA, buffer, width * 4)
+    try:
+        image = raw.FPDFPageObj_NewImageObj(doc.raw)
+        pages = (raw.FPDF_PAGE * 1)(page.raw)
+        if not bitmap or not image or not raw.FPDFImageObj_SetBitmap(pages, 1, image, bitmap):
+            raise ValueError("Stamp could not be placed")
+        raw.FPDFImageObj_SetMatrix(image, x1 - x0, y1 - y0, x2 - x0, y2 - y0, x0, y0)
+        raw.FPDFPage_InsertObject(page.raw, image)
+        if not raw.FPDFPage_GenerateContent(page.raw):
+            raise ValueError("Content generation failed")
+    finally:
+        if bitmap:
+            raw.FPDFBitmap_Destroy(bitmap)
+        page.close()
+
+
 # --- True redaction ---
 
 def _intersects(a, b):

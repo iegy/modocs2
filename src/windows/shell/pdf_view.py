@@ -262,7 +262,10 @@ def publish_signed(req, session):
 
 
 EDITS = {"rotate", "delete", "move", "insert", "highlight", "note", "remove_annotation",
-         "watermark", "number", "redact", "redact_text", "remove_comments", "set_field"}
+         "watermark", "number", "redact", "redact_text", "remove_comments", "set_field", "stamp_image"}
+SESSION = None
+# Writing a new file from a restricted PDF needs the owner's modification rights.
+OWNER_ONLY = {"save", "extract", "split", "sign_prepare"}
 
 
 SAVE_OPTIONS = ("password", "owner", "compress", "metadata", "attachments", "javascript")
@@ -345,6 +348,10 @@ def edit(document, history, req):
                 pdf_advanced.redact(document, page, rects)
         elif cmd == "remove_comments":
             pdf_advanced.remove_comments(document)
+        elif cmd == "stamp_image":
+            points = [device_to_page(document, req["page"], x, y, req["width"], req["height"])
+                      for x, y in ((req["left"], req["bottom"]), (req["right"], req["bottom"]), (req["left"], req["top"]))]
+            pdf_advanced.stamp_image(document, req["page"], points, SESSION / "stamp.raw")
         elif cmd == "set_field":
             pdf_advanced.set_field(document, req["page"], req["slot"], req["value"])
     except Exception as exc:
@@ -363,7 +370,8 @@ class PartialEdit(Exception):
 
 def main():
     contain_process_tree()
-    session = Path(sys.argv[2])
+    global SESSION
+    session = SESSION = Path(sys.argv[2])
     doc = None
     security = {}
     opened = {}
@@ -378,8 +386,10 @@ def main():
                     if len(doc) > pdf_pages.MAX_PAGES:
                         raise ValueError("Input outside page budget")
                 cmd = req.get("cmd")
-                if cmd in EDITS and not security["editable"]:
+                if (cmd in EDITS or cmd in OWNER_ONLY) and not security["editable"]:
                     raise ValueError("Editing restricted by the document owner")
+                if cmd == "export_text" and security.get("encrypted") and not (security.get("owner") or security.get("extractable")):
+                    raise ValueError("Copying restricted by the document owner")
                 if cmd == "find":
                     result = {"match": find_page(doc, req["page"], req["count"], req["query"])}
                 elif cmd == "glyphs":

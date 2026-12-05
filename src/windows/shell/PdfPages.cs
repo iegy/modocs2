@@ -39,6 +39,7 @@ internal sealed partial class PdfViewer
         redo.Click += async delegate { await Step(false); };
         savePdf = WorkspaceText.AddCommand(bar,"Save PDF as…");
         savePdf.Click += async delegate { await SavePdf("saveAs"); };
+        AddAdvancedCommands();
     }
 
     void UpdateEditState() {
@@ -46,8 +47,10 @@ internal sealed partial class PdfViewer
         bool idle = !editing && !rendering && !stopping;
         undo.Enabled = idle && undoCount > 0;
         redo.Enabled = idle && redoCount > 0;
-        organize.Enabled = addNote.Enabled = savePdf.Enabled = idle;
-        highlight.Enabled = idle && selectionEnd > selectionStart;
+        organize.Enabled = addNote.Enabled = idle && Editable;
+        savePdf.Enabled = idle;
+        highlight.Enabled = idle && Editable && selectionEnd > selectionStart;
+        UpdateAdvancedState(idle);
         addNote.Text = addNote.AccessibleName = WorkspaceText.Get(placingNote ? "Cancel note" : "Add note", arabic);
         if (tab != null && tab.Dirty != Dirty) { tab.Dirty = Dirty; refresh(); }
     }
@@ -115,6 +118,7 @@ internal sealed partial class PdfViewer
     }
 
     void BeginNotePlacement() {
+        EndAreaMode();
         placingNote = true;
         picture.Cursor = Cursors.Cross;
         state.Text = WorkspaceText.Get("Click the page where the note should go.", arabic);
@@ -187,7 +191,7 @@ internal sealed partial class PdfViewer
         if (tab != null) { tab.Busy = true; refresh(); }
         UpdateEditState();
         try {
-            var reply = await worker.Call(new { cmd = "save", path_out = target, expected_digest = update ? ownedDigest : null });
+            var reply = await worker.Call(SaveRequest(target, update ? ownedDigest : null));
             if (action != "copy") {
                 ownedDigest = (string)reply["digest"];
                 saved = position;

@@ -335,7 +335,7 @@ internal sealed partial class Shell : Form
             if (ext == ".pdf") {
                 tab.PdfView = new PdfViewer(path, arabic, tab, this, RefreshUI);
                 Colorize(tab.PdfView);
-                await tab.PdfView.Render(0, 100);
+                await tab.PdfView.Open();
                 if (tab.CancelOpen) throw new OperationCanceledException();
                 loading.Dispose();
                 surface.Controls.Add(tab.PdfView);

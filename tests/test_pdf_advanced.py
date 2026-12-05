@@ -204,6 +204,27 @@ class StampAndRedactionTest(unittest.TestCase):
             self.assertNotIn("4417", extracted)
             self.assertIn("Footer stays", extracted)
 
+    def test_handwritten_stamp_is_upright_image_with_transparency(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "stamp.raw")
+            width, height = 40, 20
+            pixels = bytearray()
+            for y in range(height):
+                for x in range(width):
+                    pixels += bytes((0, 0, 200, 255)) if y < 10 else bytes((0, 0, 0, 0))
+            path.write_bytes(b"MOIMG1" + width.to_bytes(4, "little") + height.to_bytes(4, "little") + bytes(pixels))
+            doc = pdf_pages.load(FIXTURE.read_bytes())
+            pdf_advanced.stamp_image(doc, 0, [(100, 100), (300, 100), (100, 200)], path)
+            data = pdf_secure.finalize(pdf_pages.to_bytes(doc))
+            doc.close()
+            with pikepdf.open(io.BytesIO(data)) as pdf:
+                images = list(pdf.pages[0].images.values())
+                self.assertEqual(len(images), 1)
+                self.assertIn("/SMask", images[0])
+            path.write_bytes(b"MOIMG1" + (5000).to_bytes(4, "little") + (1).to_bytes(4, "little"))
+            with self.assertRaises(ValueError):
+                pdf_advanced.read_stamp(path)
+
     def test_sensitive_discovery_and_comments(self):
         data = text_pdf(["Mail: mo@example.com", "Mobile 01012345678", "ID 29001011234567", "Card 4111 1111 1111 1111",
                          "Not a card 1234 5678 9012 3456"])
