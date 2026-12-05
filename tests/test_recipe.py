@@ -1,0 +1,190 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "windows" / "shell"))
+
+import batch_engine as be  # noqa: E402
+import recipe as r  # noqa: E402
+
+SHELL = Path(__file__).resolve().parents[1] / "src" / "windows" / "shell"
+
+
+class Validation(unittest.TestCase):
+    def test_defaults_and_rejections(self):
+        clean = r.validate({"name": "ويب", "steps": [{"op": "images", "params": {"max_width": 1280}}]})
+        self.assertEqual(clean["steps"][0]["params"]["quality"], 85)
+        self.assertEqual((clean["on_error"], clean["collision"], clean["recursive"]), ("stop", "suffix", False))
+        for bad, code in [({"steps": []}, "NoSteps"), ({"steps": [{"op": "shell"}]}, "UnknownOperation"),
+                          ({"steps": [{"op": "images", "params": {"quality": 0}}]}, "BadParameter"),
+                          ({"steps": [{"op": "images", "params": {"command": "x"}}]}, "BadParameter"),
+                          ({"steps": [{"op": "rename"}] * 13}, "TooManySteps"),
+                          ({"steps": [{"op": "rename", "when": {"negate": True}}]}, "BadParameter")]:
+            with self.assertRaises(r.RecipeError) as raised:
+                r.validate(bad)
+            self.assertEqual(str(raised.exception), code)
+
+    def test_when_rules(self):
+        self.assertTrue(r.matches({"type": "image"}, "a.JPG", 10))
+        self.assertFalse(r.matches({"type": "image", "negate": True}, "a.png", 10))
+        self.assertTrue(r.matches({"larger_than_kb": 1}, "a.pdf", 2048))
+        self.assertTrue(r.matches({"name_contains": "تقرير"}, "تقرير مالي.docx", 1))
+
+    def test_preflight_follows_types(self):
+        steps = [{"op": "office_pdf"}, {"op": "pdf_clean", "params": {"metadata": True}}, {"op": "images"}]
+        report = r.preflight({"steps": steps}, {"office"})
+        self.assertEqual([(d["works_on"], d["idle"]) for d in report], [(["office"], False), (["pdf"], False), ([], True)])
+
+
+class Assistant(unittest.TestCase):
+    def ops(self, text):
+        return [(s["op"], s["params"]) for s in r.assist(text)["steps"]]
+
+    def test_english_chain(self):
+        result = r.assist("Convert Word to PDF, then remove metadata and compress the PDF")
+        self.assertEqual(self.ops("Convert Word to PDF, then remove metadata, then compress the PDF"),
+                         [("office_pdf", {}), ("pdf_clean", {"metadata": True, "compress": True})])
+        self.assertEqual(result["questions"], [])
+
+    def test_arabic_chain(self):
+        self.assertEqual(self.ops("حوّل ملفات الوورد إلى PDF ثم امسح البيانات الوصفية"),
+                         [("office_pdf", {}), ("pdf_clean", {"metadata": True})])
+        self.assertEqual(self.ops("صغّر الصور إلى ١٢٨٠ بكسل ثم علامة مائية «مسودة» ثم رقّم من 001 بالأرقام العربية"),
+                         [("images", {"max_width": 1280, "max_height": 1280, "watermark": "مسودة"}),
+                          ("rename", {"template": "{name} {n}", "start": 1, "pad": 3, "digits": "arabic"})])
+        self.assertEqual(self.ops("نظم الملفات حسب التاريخ"), [("organize", {"by": "date"})])
+
+    def test_questions_and_refusals(self):
+        self.assertEqual(r.assist("resize the images")["questions"], ["ResizeTo"])
+        self.assertEqual(r.assist("add a watermark")["questions"], ["WatermarkText"])
+        self.assertEqual(r.assist("make it nice")["questions"], ["NotUnderstood"])
+        refused = r.assist("convert word to pdf then email them")
+        self.assertEqual((self.ops("convert word to pdf then email them"), len(refused["unsupported"])), ([("office_pdf", {})], 1))
+        self.assertEqual(r.assist("احذف الملفات القديمة")["unsupported"], ["احذف الملفات القديمه"])
+        self.assertEqual(r.assist("find duplicates")["notes"], ["DuplicatesSeparately"])
+        self.assertEqual(r.assist("")["questions"], ["EmptyRequest"])
+
+    def test_compress_versus_resize(self):
+        self.assertEqual(self.ops("صغر حجم ملفات pdf"), [("pdf_clean", {"compress": True})])
+        self.assertEqual(self.ops("صغر الصور 800"), [("images", {"max_width": 800, "max_height": 800})])
+
+
+class StepPlans(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.root, self.out = base / "src", base / "out"
+        (self.root / "sub").mkdir(parents=True)
+        for name in ("b.jpg", "a.png", "تقرير.docx", "doc.pdf", "notes.txt", "sub/c.jpg"):
+            (self.root / name).write_bytes(b"x" * 10)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self, step):
+        entries = be.sort_entries(be.scan(self.root, True))
+        return r.step_plan(entries, str(self.root), step, str(self.out))
+
+    def items(self, plan):
+        return {Path(i["source"]).relative_to(self.root).as_posix(): (Path(i["target"]).relative_to(self.out).as_posix(),
+                i["action"]) for i in plan["items"]}
+
+    def test_rename_numbers_only_selected_files(self):
+        plan = self.plan({"op": "rename", "params": {"template": "صورة {n}", "pad": 2},
+                          "when": {"type": "image"}})
+        self.assertEqual(self.items(plan), {"a.png": ("صورة 01.png", "copy"), "b.jpg": ("صورة 02.jpg", "copy"),
+                                            "sub/c.jpg": ("sub/صورة 03.jpg", "copy"), "doc.pdf": ("doc.pdf", "copy"),
+                                            "notes.txt": ("notes.txt", "copy"), "تقرير.docx": ("تقرير.docx", "copy")})
+        self.assertEqual(plan["selected"], 3)
+
+    def test_conversions_mark_shell_actions(self):
+        found = self.items(self.plan({"op": "images", "params": {"format": "png", "max_width": 640}}))
+        self.assertEqual(found["b.jpg"], ("b.png", "image"))
+        self.assertEqual(found["notes.txt"], ("notes.txt", "copy"))
+        found = self.items(self.plan({"op": "office_pdf"}))
+        self.assertEqual(found["تقرير.docx"], ("تقرير.pdf", "office"))
+        found = self.items(self.plan({"op": "pdf_clean", "params": {"metadata": True}}))
+        self.assertEqual(found["doc.pdf"], ("doc.pdf", "clean"))
+
+    def test_converted_name_taken_by_passing_file_gets_suffix(self):
+        (self.root / "b.png").write_bytes(b"y")
+        found = self.items(self.plan({"op": "images", "params": {"format": "png"}, "when": {"name_contains": "b.jpg"}}))
+        self.assertEqual(sorted([found["b.jpg"][0], found["b.png"][0]]), ["b (2).png", "b.png"])
+
+    def test_negated_rule(self):
+        found = self.items(self.plan({"op": "organize", "params": {"by": "type"},
+                                      "when": {"type": "image", "negate": True}}))
+        self.assertEqual(found["a.png"], ("a.png", "copy"))
+        self.assertEqual(found["doc.pdf"], ("PDF/doc.pdf", "copy"))
+
+
+class Storage(unittest.TestCase):
+    def test_save_list_delete_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = r.save(folder, {"name": "ب", "steps": [{"op": "office_pdf"}]})
+            second = r.save(folder, {"name": "أ", "steps": [{"op": "rename", "params": {"prefix": "x"}}], "favorite": True})
+            Path(folder, "recipe-0123456789ab.json").write_text("{", encoding="utf-8")
+            listed = r.load_all(folder)
+            self.assertEqual([x.get("name") for x in listed if not x.get("broken")], ["أ", "ب"])
+            self.assertTrue(any(x.get("broken") for x in listed))
+            r.save(folder, {"name": "ب٢", "steps": [{"op": "office_pdf"}]}, first)
+            self.assertIn("ب٢", [x.get("name") for x in r.load_all(folder)])
+            r.delete(folder, second)
+            with self.assertRaises(r.RecipeError):
+                r.delete(folder, "../../etc")
+            with self.assertRaises(r.RecipeError):
+                r.save(folder, {"steps": [{"op": "office_pdf"}]})
+            for i in range(3):
+                r.record_run(folder, {"recipe": "ب", "done": i})
+            self.assertEqual([x["done"] for x in r.history(folder)], [2, 1, 0])
+            Path(folder, "stage-old", "1").mkdir(parents=True)
+            self.assertEqual(r.clean_stages(folder), 1)
+
+
+class WorkerChain(unittest.TestCase):
+    def test_step_run_skips_shell_items(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root, out, session = base / "src", base / "out", base / "session"
+            root.mkdir()
+            session.mkdir()
+            (root / "a.jpg").write_bytes(b"img")
+            (root / "b.txt").write_bytes(b"text")
+            proc = subprocess.Popen([sys.executable, "-E", "-s", str(SHELL / "batch_worker.py"), "program", str(session)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=str(SHELL))
+
+            def call(**req):
+                proc.stdin.write((json.dumps(req, ensure_ascii=False) + "\n").encode())
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())
+
+            try:
+                self.assertEqual(call(cmd="assist", text="رقم من 1")["steps"][0]["op"], "rename")
+                pre = call(cmd="preflight", root=str(root), recipe={"steps": [{"op": "office_pdf"}]})
+                self.assertTrue(pre["steps"][0]["idle"])
+                plan = call(cmd="plan", kind="step", root=str(root), destination=str(out),
+                            step={"op": "images", "params": {"max_width": 100}})
+                self.assertEqual((plan["external"], plan["count"]), (1, 2))
+                call(cmd="run", id=plan["id"], journal=str(base / "journal"))
+                for _ in range(500):
+                    status = call(cmd="status")
+                    if status["state"] not in ("running", "paused"):
+                        break
+                    time.sleep(0.02)
+                self.assertEqual((status["state"], status["succeeded"]), ("done", 1))
+                self.assertEqual(sorted(os.listdir(out)), ["b.txt"])
+                bad = call(cmd="save_recipe", store=str(base / "r"), recipe={"steps": [{"op": "format_disk"}]})
+                self.assertEqual((bad["ok"], bad["detail"]), (False, "UnknownOperation"))
+            finally:
+                proc.stdin.close()
+                proc.wait(30)
+                proc.stdout.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -641,7 +641,9 @@ class Runner:
             raise BatchError("UnknownErrorPolicy")
         self.plan, self.folder, self.on_error, self.retries = plan, journal_folder, on_error, retries
         self.hook = hook  # tests: called before each step
-        self.items = [(index, item) for index, item in enumerate(plan["items"]) if item["status"] == "ok"]
+        # Image and Office items of a recipe step are produced by the shell.
+        self.items = [(index, item) for index, item in enumerate(plan["items"])
+                      if item["status"] == "ok" and item.get("action") not in ("image", "office")]
         self.total, self.done = len(self.items), 0
         self.outcomes, self.state, self.error = [], "ready", None
         self.cancel = threading.Event()
@@ -771,7 +773,9 @@ class Runner:
                         self.hook("copy", item)
                     Path(item["target"]).parent.mkdir(parents=True, exist_ok=True)
                     journal.write(i=index, part=part)
-                    if self.plan.get("transform"):
+                    if item.get("action") == "clean":
+                        self._clean_one(item["source"], part, item["options"])
+                    elif self.plan.get("transform"):
                         self._clean_one(item["source"], part, self.plan["transform"])
                     else:
                         self._copy_one(item["source"], part)

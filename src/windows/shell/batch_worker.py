@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 import batch_engine as be
+import recipe
 
 try:
     from worker import contain_process_tree
@@ -76,6 +77,9 @@ class Worker:
             elif req.get("kind") == "pdfs":
                 plan = be.pdf_plan(entries, req["root"], req.get("rules") or {}, req.get("pdf"), req.get("destination"),
                                    req.get("collision", "suffix"))
+            elif req.get("kind") == "step":
+                plan = recipe.step_plan(entries, req["root"], req.get("step") or {}, req.get("destination"),
+                                        req.get("collision", "suffix"), req.get("labels"))
             elif req.get("kind") == "rename":
                 plan = be.rename_plan(entries, req["root"], req.get("rules") or {}, req.get("mode", "copy"),
                                       req.get("destination"), req.get("collision", "suffix"))
@@ -85,7 +89,10 @@ class Worker:
             path = self.session / "plan.json"
             path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
             return {"id": plan["id"], "plan_file": str(path), "summary": plan["summary"], "blocked": plan["blocked"],
-                    "count": len(plan["items"]), "unsupported": plan.get("unsupported", 0)}
+                    "count": len(plan["items"]), "unsupported": plan.get("unsupported", 0),
+                    "selected": plan.get("selected", 0),
+                    "external": sum(1 for item in plan["items"] if item.get("action") in recipe.EXTERNAL
+                                    and item["status"] == "ok")}
         if cmd == "run":
             if self.plan is None or self.plan["id"] != req.get("id"):
                 raise be.BatchError("PlanChanged")
@@ -135,6 +142,25 @@ class Worker:
             if cmd == "cancel" and self.search is not None:
                 self.search.cancel.set()
             return self.handle({"cmd": "status"})
+        if cmd == "assist":
+            return recipe.assist(req.get("text"))
+        if cmd == "preflight":
+            types = {recipe.file_type(entry.name) for entry in self.entries(req)}
+            return {"steps": recipe.preflight(req.get("recipe"), types), "types": sorted(types)}
+        if cmd == "recipes":
+            return {"recipes": recipe.load_all(req["store"])}
+        if cmd == "save_recipe":
+            return {"id": recipe.save(req["store"], req.get("recipe"), req.get("id"))}
+        if cmd == "delete_recipe":
+            recipe.delete(req["store"], req.get("id"))
+            return {}
+        if cmd == "record_run":
+            recipe.record_run(req["store"], req.get("entry") or {})
+            return {}
+        if cmd == "recipe_history":
+            return {"runs": recipe.history(req["store"])[:100]}
+        if cmd == "clean_stages":
+            return {"removed": recipe.clean_stages(req["folder"])}
         if cmd == "recover":
             return {"results": be.recover(req["journal"])}
         if cmd == "history":
@@ -158,7 +184,7 @@ def main():
         try:
             result = worker.handle(json.loads(line))
             reply = dict(result, ok=True)
-        except be.BatchError as error:
+        except (be.BatchError, recipe.RecipeError) as error:
             reply = {"ok": False, "error": "BatchError", "detail": str(error)}
         except FileNotFoundError:
             reply = {"ok": False, "error": "BatchError", "detail": "SourceNotFolder"}
