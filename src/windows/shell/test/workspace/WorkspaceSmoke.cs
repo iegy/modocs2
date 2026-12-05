@@ -1557,9 +1557,9 @@ internal static class WorkspaceSmoke
         clock.Stop();
         var made = Directory.Exists(output) ? Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
         string report = String.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}" + "}",
+            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}",
             clock.Elapsed.TotalSeconds, clock.Elapsed.TotalSeconds / 100, made.Length, result["failed"],
-            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0);
+            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0) + "}";  // a closing brace after a format spec is misread
         File.WriteAllText(Path.Combine(evidence, "automation-scale.json"), report);
         Console.WriteLine("Automation scale: " + report);
         Require((string)result["state"] == "done" && Convert.ToInt32(result["failed"]) == 0 && made.Length == 100,
