@@ -206,6 +206,7 @@ internal sealed partial class Shell
     internal async Task PrintTab(DocumentTab tab, bool preview) {
         if (tab == null) return;
         if (tab.PrintCancel != null) { tab.PrintCancel.Cancel(); return; }
+        await tab.Checkpoint;
         if (tab.Busy || tab.ImageView != null) return;
         string operation = preview ? "print-preview" : "print";
         var clock = Stopwatch.StartNew();

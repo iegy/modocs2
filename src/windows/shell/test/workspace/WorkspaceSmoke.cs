@@ -2675,7 +2675,11 @@ internal static class WorkspaceSmoke
             Key(Keys.Enter);
             await Wait(()=>tab.Dirty,"Change the imported column header");
             string copy=Path.Combine(evidence,"edited-literal."+ext);
+            // A recovery checkpoint holds the tab busy; export must wait for it, not be ignored.
+            var checkpoint=shell.CheckpointEdits();
+            Require(tab.Busy,"Recovery checkpoint holds the edited " + ext);
             Require(await shell.ExportDocument(tab,copy),"Export current sheet as " + ext + " " + shell.LastError);
+            await checkpoint;
             Require(tab.Dirty && original.SequenceEqual(File.ReadAllBytes(source)),"Delimited export preserves dirty state and source");
             string expected=File.ReadAllText(source).Replace("\r\n","\n");
             Require(expected.StartsWith("Code",StringComparison.Ordinal) &&

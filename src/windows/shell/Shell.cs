@@ -12,6 +12,9 @@ using System.Windows.Forms;
 
 internal sealed class DocumentTab : Panel
 {
+    // Completes when a running recovery checkpoint releases the tab, so user
+    // commands wait for it instead of being ignored as busy.
+    internal Task Checkpoint = Task.FromResult(true);
     public readonly Panel Surface = new Panel { Dock = DockStyle.Fill };
     public int Id;
     public string Extension, Title, FilePath;
@@ -412,6 +415,7 @@ internal sealed partial class Shell : Form
 
     async Task<bool> SaveDocumentCore(DocumentTab tab, string destination, string mode)
     {
+        if (tab != null) await tab.Checkpoint;
         if (tab == null || tab.Busy || tab.ReadOnly) return false;
         tab.Busy = true;
         tab.Surface.Enabled = false;
@@ -470,6 +474,7 @@ internal sealed partial class Shell : Form
             await tab.WhenIdle;
             return tab.IsDisposed;
         }
+        if (tab != null && tab.PdfView == null) await tab.Checkpoint;
         if (tab == null || tab.Busy) return false;
         if (tab.PdfView != null) {
             if (tab.PdfView.Dirty) {
@@ -583,6 +588,7 @@ internal sealed partial class Shell : Form
 
     async Task<bool> ExportDocumentCore(DocumentTab tab, string path,bool delimited)
     {
+        if (tab != null) await tab.Checkpoint;
         if (tab == null || tab.ReadOnly || tab.Busy) return false;
         tab.Busy = true;
         tab.Surface.Enabled = false;
