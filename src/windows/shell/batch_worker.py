@@ -162,6 +162,11 @@ class Worker:
             return {}
         if cmd == "recipe_history":
             return {"runs": recipe.history(req["store"])[:100]}
+        if cmd == "export_recipe":
+            recipe.export_file(req["path"], req.get("recipe"))
+            return {}
+        if cmd == "import_recipe":
+            return {"recipe": recipe.import_file(req["path"])}
         if cmd == "pending":
             ready, waiting = recipe.pending(req["store"], req["id"], self.entries(req))
             return {"files": [entry.rel for entry in ready], "waiting": waiting}

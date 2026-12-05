@@ -187,6 +187,56 @@ class Unattended(unittest.TestCase):
                 r.pending(store, "../x", [])
 
 
+class Sharing(unittest.TestCase):
+    def test_export_import_strips_folders_and_automatic_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "وصفة.modocs-recipe")
+            r.export_file(path, {"name": "ويب", "steps": [{"op": "images", "params": {"max_width": 1280}}], "watch": True,
+                                 "source": os.path.join(tmp, "a"), "destination": os.path.join(tmp, "b"),
+                                 "schedule": {"every": "day", "time": "08:00"}})
+            back = r.import_file(path)
+            self.assertEqual((back["name"], back["steps"][0]["params"]["max_width"], back["watch"], back["schedule"], back["source"]),
+                             ("ويب", 1280, False, None, ""))
+            Path(path).write_text(json.dumps({"format": "modocs-recipe", "version": 1,
+                                              "recipe": {"steps": [{"op": "run_script", "params": {}}]}}), encoding="utf-8")
+            with self.assertRaises(r.RecipeError):
+                r.import_file(path)
+            Path(path).write_text("{not json", encoding="utf-8")
+            with self.assertRaises(r.RecipeError):
+                r.import_file(path)
+
+
+class Scale(unittest.TestCase):
+    def test_three_thousand_files_through_two_steps(self):
+        """Measured: plan and run rename then organize over 3,000 files with
+        bounded memory, the way the shell chains steps through a stage."""
+        import tracemalloc
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root, stage, out, journal = base / "in", base / "stage", base / "out", base / "journal"
+            root.mkdir()
+            for i in range(3000):
+                (root / f"ملف {i}.{('jpg', 'pdf', 'txt')[i % 3]}").write_bytes(b"x" * 64)
+            tracemalloc.start()
+            started = time.perf_counter()
+            for source, target, step in ((root, stage, {"op": "rename", "params": {"template": "{n}", "pad": 4}}),
+                                         (stage, out, {"op": "organize", "params": {"by": "type"}})):
+                plan = r.step_plan(be.sort_entries(be.scan(source, True)), str(source), step, str(target))
+                runner = be.Runner(plan, str(journal), "stop")
+                runner.start()
+                runner.thread.join(120)
+                self.assertEqual((runner.state, runner.done), ("done", 3000))
+            elapsed = time.perf_counter() - started
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            self.assertEqual(sum(1 for _ in out.rglob("*") if _.is_file()), 3000)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["Documents", "Images", "PDF"])
+            self.assertTrue((out / "PDF" / "0002.pdf").exists())
+            print(f"\n3,000 files, 2 steps: {elapsed:.1f} s, peak {peak / 1e6:.1f} MB", file=sys.stderr)
+            self.assertLess(elapsed, 120)
+            self.assertLess(peak, 80e6)
+
+
 class WorkerChain(unittest.TestCase):
     def test_step_run_skips_shell_items(self):
         with tempfile.TemporaryDirectory() as tmp:

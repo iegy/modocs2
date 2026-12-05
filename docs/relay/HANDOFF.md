@@ -2,14 +2,18 @@
 
 ## R13 · Mo Batch, then conversion and Mo Automation
 
-R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) is merged through PR #4 after Windows run 47572918834 passed every job. Part 2 (`feature/r13-office-pdf`) adds Office files to PDF in batches through the export service.
+R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, with the owner's permission to merge. R13 part 1 (Mo Batch: rename, organize, duplicates, image copies) merged through PR #4 after Windows run 47572918834. Part 2 (Office files to PDF, PDF cleaning and compression in batches) merged through PR #5 after Windows run 47575668613. Part 3 (`feature/r13-automation-recipes`) adds Mo Automation.
 
-- `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run.
-- `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last.
-- `BatchTools.cs`: the Mo Batch window (Home → Local tools), fully localized.
-- Windows job `r13-batch` drives the window on both distributions (`client.ps1` `MODOCS_R13_BATCH`, `run.ps1 -BatchOnly`); `verified-packages` requires it on `feature/r13-*`.
+- `batch_engine.py`: rename, organize and verified duplicate plans with Windows name rules and conflict policies; create-only copy publication; all-or-nothing in-place runs with an fsynced journal, crash rollback on next use and undo of the last run. Copy items may carry an action (`copy`, `clean`, or `image`/`office` produced by the shell).
+- `batch_worker.py`: shell protocol. Status replies carry counts only; plans and finished reports go to session files because the bridge caps a reply at 2 MB. Status follows the job started last. Recipe commands: `assist`, `preflight`, `recipes`, `save_recipe`, `delete_recipe`, `record_run`, `recipe_history`, `pending`, `mark_seen`, `clean_stages`; `plan` accepts `kind: step` and an explicit `only` file list.
+- `recipe.py`: recipe validation (typed steps rename, organize, images, office_pdf, pdf_clean; optional `when` rule by type, name, size, with negation; at most 12 steps), type preflight through the chain, step plans that pass unselected files through unchanged, storage in `%APPDATA%\MoDocs\Recipes` with favorites and history, the processed-file ledger for unattended runs, and the rule-based Arabic/English assistant (fixed phrases, Arabic normalization and attached prefixes, Arabic-Indic digits, quoted values; asks when a size, text or target is missing; refuses delete/send/upload/print/share/translate/OCR).
+- `BatchTools.cs` / `BatchImages.cs`: the Mo Batch window and the shell-side converters (images, Office to PDF) with `BatchRun`.
+- `AutomationTools.cs`: the Mo Automation window (Home → Local tools): assistant, step list with Alt+Up/Down and Delete, per-step editor and rule, saved recipes, check, run, cancel, history. `RunRecipe` chains steps through `%LOCALAPPDATA%\MoDocs\Batch\stage-*`; only the last step writes to the destination.
+- `AutomationSchedule.cs`: opt-in daily/weekly Windows scheduled task (`schtasks`, current user, `MoDocs.exe --run-recipe <id>`) and folder watching while MoDocs is open; both ask first (only new files, or include existing). Unattended runs take files once, skip partial downloads and files changed in the last 3 s, refuse overlapping folders and stop at shutdown.
+- Windows job `r13-batch` drives Mo Batch and Mo Automation on both distributions (`client.ps1` `MODOCS_R13_BATCH`, `run.ps1 -BatchOnly`); `verified-packages` requires it on `feature/r13-*`.
+- Measured (Linux, Python 3.13): 3,000 files through rename then organize in about 10 s with an 8.7 MB peak (`tests/test_recipe.py` `Scale`).
 
-Next in R13: PDF compression and metadata cleaning in batches (pikepdf), then Mo Automation recipes, the bilingual supported-intent assistant, the visual builder with keyboard alternatives, scheduling and opt-in watching.
+Next in R13: a measured 100-document Office recipe on Windows, recipe export/import as a file, and the remaining supported extraction. Then R14.
 
 ## R11 and R12 · Mo PDF (merged)
 

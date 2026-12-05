@@ -7,6 +7,13 @@ internal static class WorkspaceText
     // Source strings are stable English keys. Document names, paths and content bypass this catalog.
     static readonly Dictionary<string,string> Arabic = new Dictionary<string,string>(StringComparer.Ordinal) {
         { " (view)", " (عرض)" },
+        { "Export…", "تصدير…" },
+        { "Import…", "استيراد…" },
+        { "MoDocs recipe", "وصفة MoDocs" },
+        { "Recipe", "وصفة" },
+        { "Recipe exported to {0}.", "صُدّرت الوصفة إلى {0}." },
+        { "Recipe “{0}” imported. Check it, then save it to keep it.", "استُوردت الوصفة «{0}». راجعها ثم احفظها للاحتفاظ بها." },
+        { "Saves the steps and options to a file you can share. Folders and automatic runs are not included.", "يحفظ الخطوات والخيارات في ملف يمكنك مشاركته، دون المجلدات أو التشغيل التلقائي." },
         { "Automatic runs need a source folder and a destination folder.", "يحتاج التشغيل التلقائي إلى مجلد مصدر ومجلد نتائج." },
         { "Automatic runs take only files the recipe has not processed before.", "يأخذ التشغيل التلقائي الملفات التي لم تعالجها الوصفة من قبل فقط." },
         { "Automatic runs were not turned on.", "لم يُفعَّل التشغيل التلقائي." },

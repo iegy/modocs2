@@ -563,3 +563,38 @@ def mark_seen(folder, recipe_id, entries, replace=False):
 
 def _key(rel):
     return unicodedata.normalize("NFC", str(rel).replace("\\", "/")).casefold()
+
+
+# ------------------------------------------------------ sharing as a file
+
+FILE_FORMAT = "modocs-recipe"
+
+
+def export_file(path, recipe):
+    """Write a recipe to a file to share. Folders and automatic runs stay on
+    this computer; the file holds only the steps and options."""
+    clean = validate(recipe)
+    for key in ("source", "destination"):
+        clean[key] = ""
+    clean.update(watch=False, schedule=None)
+    data = json.dumps({"format": FILE_FORMAT, "version": 1, "recipe": clean}, ensure_ascii=False, indent=1)
+    target = Path(path)
+    temp = target.with_name(target.name + ".mo-part")
+    temp.write_text(data, encoding="utf-8")
+    os.replace(temp, target)
+
+
+def import_file(path):
+    """Read a shared recipe. It is validated like any other and never arrives
+    with folders or automatic runs turned on."""
+    target = Path(path)
+    if target.stat().st_size > 1 << 20:
+        raise RecipeError("BadRecipe")
+    try:
+        data = json.loads(target.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        raise RecipeError("BadRecipe") from None
+    if not isinstance(data, dict) or data.get("format") != FILE_FORMAT or data.get("version") != 1:
+        raise RecipeError("BadRecipe")
+    recipe = dict(data.get("recipe") or {}, source="", destination="", watch=False, schedule=None)
+    return validate(recipe)

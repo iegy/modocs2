@@ -322,8 +322,11 @@ internal sealed partial class Shell
             var name = new TextBox { Name = "autoName", Width = 220, AccessibleName = L("Recipe name") };
             var favorite = new CheckBox { Name = "autoFavorite", Text = L("Favorite"), AutoSize = true, Margin = new Padding(3, 7, 3, 3) };
             var save = new Button { Name = "autoSave", Text = L("Save recipe"), AutoSize = true };
+            var export = new Button { Name = "autoExport", Text = L("Export…"), AutoSize = true };
+            var import = new Button { Name = "autoImport", Text = L("Import…"), AutoSize = true };
+            tip.SetToolTip(export, L("Saves the steps and options to a file you can share. Folders and automatic runs are not included."));
             Func<string, Label> caption = text => new Label { Text = text, AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
-            saved.Controls.AddRange(new Control[] { caption(L("Saved recipes")), recipes, load, remove, caption(L("Recipe name")), name, favorite, save });
+            saved.Controls.AddRange(new Control[] { caption(L("Saved recipes")), recipes, load, remove, caption(L("Recipe name")), name, favorite, save, export, import });
 
             // Steps and their editor
             var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(10, 4, 10, 4) };
@@ -563,11 +566,11 @@ internal sealed partial class Shell
                 list.SelectedIndex = j;
             };
             refresh = delegate {
-                foreach (Control c in new Control[] { ask, build, recipes, load, remove, name, favorite, save, list, addOp, add, up, down, drop,
+                foreach (Control c in new Control[] { ask, build, recipes, load, remove, name, favorite, save, export, import, list, addOp, add, up, down, drop,
                     editor, form }) c.Enabled = !active;
                 bool any = steps.Count > 0;
                 check.Enabled = start.Enabled = !active && any;
-                save.Enabled = !active && any;
+                save.Enabled = export.Enabled = !active && any;
                 up.Enabled = !active && list.SelectedIndex > 0;
                 down.Enabled = !active && list.SelectedIndex >= 0 && list.SelectedIndex < steps.Count - 1;
                 drop.Enabled = !active && list.SelectedIndex >= 0;
@@ -651,13 +654,41 @@ internal sealed partial class Shell
                     summary.Text = message;
                 } catch (Exception ex) { fail(ex); }
             };
+            Action<Dictionary<string, object>> show = null;
             load.Click += delegate {
                 var all = recipes.Tag as List<Dictionary<string, object>>;
                 if (all == null || recipes.SelectedIndex < 0) return;
                 var chosen = (Dictionary<string, object>)Copy(all[recipes.SelectedIndex]);
+                show(chosen);
+                loadedId = (string)chosen["id"];
+                summary.Text = String.Format(L("Recipe “{0}” opened."), name.Text);
+            };
+            import.Click += async delegate {
+                using (var pick = new OpenFileDialog { Filter = L("MoDocs recipe") + " (*.modocs-recipe)|*.modocs-recipe", Title = L("Import…") }) {
+                    if (pick.ShowDialog(box) != DialogResult.OK) return;
+                    try {
+                        var reply = await BatchWorker.Call(new { cmd = "import_recipe", path = pick.FileName });
+                        var chosen = (Dictionary<string, object>)reply["recipe"];
+                        chosen["favorite"] = false;
+                        show(chosen);
+                        loadedId = null;
+                        summary.Text = String.Format(L("Recipe “{0}” imported. Check it, then save it to keep it."), name.Text);
+                    } catch (Exception ex) { fail(ex); }
+                }
+            };
+            export.Click += async delegate {
+                using (var pick = new SaveFileDialog { Filter = L("MoDocs recipe") + " (*.modocs-recipe)|*.modocs-recipe", Title = L("Export…"),
+                    FileName = (name.Text.Trim().Length > 0 ? name.Text.Trim() : L("Recipe")) + ".modocs-recipe", OverwritePrompt = true }) {
+                    if (pick.ShowDialog(box) != DialogResult.OK) return;
+                    try {
+                        await BatchWorker.Call(new { cmd = "export_recipe", path = pick.FileName, recipe = recipe() });
+                        summary.Text = String.Format(L("Recipe exported to {0}."), pick.FileName);
+                    } catch (Exception ex) { fail(ex); }
+                }
+            };
+            show = chosen => {
                 steps.Clear();
                 steps.AddRange(((IEnumerable)chosen["steps"]).Cast<Dictionary<string, object>>());
-                loadedId = (string)chosen["id"];
                 name.Text = (string)chosen["name"];
                 favorite.Checked = (bool)chosen["favorite"];
                 recursive.Checked = (bool)chosen["recursive"];
@@ -676,7 +707,6 @@ internal sealed partial class Shell
                 }
                 list.SelectedIndex = -1;
                 showSteps();
-                summary.Text = String.Format(L("Recipe “{0}” opened."), name.Text);
             };
             remove.Click += async delegate {
                 var all = recipes.Tag as List<Dictionary<string, object>>;
