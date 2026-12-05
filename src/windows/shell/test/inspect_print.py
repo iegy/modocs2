@@ -129,6 +129,33 @@ def verify_writer_preview(folder):
     print("PASS distinct two-page preview, forward and return", forward, returned, flush=True)
 
 
+def printed_page_markers(path, temp):
+    # Each synthetic fixture page carries one bar, 80 pt lower per page.
+    # Read the bar position from the driver output, not from its text layer.
+    prefix = temp / path.stem
+    subprocess.run(["pdftoppm", "-r", "36", "-gray", str(path), str(prefix)], check=True)
+    numbers = []
+    for image_path in sorted(temp.glob(path.stem + "-*.pgm"), key=lambda p: int(p.stem.rsplit("-", 1)[1])):
+        with Image.open(image_path) as image:
+            page = image.convert("L")
+        points = 72 / 36
+        column = page.width // 2
+        rows = [y for y in range(page.height) if y * points > 64 and page.getpixel((column, y)) < 100]
+        if not rows:
+            raise ValueError(f"No page marker in {path.name} page {len(numbers) + 1}")
+        top = min(rows) * points * 792 / (page.height * points)
+        numbers.append(round((top - 72) / 80) + 1)
+    return numbers
+
+
+def verify_print_range(folder, temp):
+    for name, expected in (("print-range-3-7.pdf", [3, 4, 5, 6, 7]), ("print-range-2.pdf", [2])):
+        actual = printed_page_markers(folder / name, temp)
+        if actual != expected:
+            raise ValueError(f"{folder.parent.name} {name} printed pages {actual}, expected {expected}")
+        print("PASS selected print pages", folder.parent.name, name, actual, flush=True)
+
+
 def verify_writer(root, temp):
     for distribution in ("installed", "portable"):
         folder = root / f"writer-{distribution}" / "writer-print"
@@ -139,6 +166,7 @@ def verify_writer(root, temp):
             raise ValueError(f"Missing bilingual Writer source markers in {distribution}")
         verify(source, folder / "writer-print-output.pdf", temp)
         verify_writer_preview(folder)
+        verify_print_range(folder, temp)
         print("PASS independent Writer virtual printing", distribution, flush=True)
 
 

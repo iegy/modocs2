@@ -59,6 +59,7 @@ internal static class WorkspaceText
         { "Editable", "قابل للتحرير" },
         { "Editors", "المحررات" },
         { "Editor stopped. Other tabs remain available.", "توقف المحرر. يمكنك متابعة العمل في التبويبات الأخرى." },
+        { "Enter pages between 1 and {0}, for example 3-7.", "أدخل صفحات بين 1 و{0}، مثل 3-7." },
         { "Expense sheet", "جدول المصروفات" },
         { "Export cancelled", "أُلغي التصدير" },
         { "Export spreadsheet…", "تصدير جدول البيانات…" },
