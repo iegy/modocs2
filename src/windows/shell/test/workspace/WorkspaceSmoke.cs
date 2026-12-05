@@ -3364,6 +3364,10 @@ internal static class WorkspaceSmoke
                     await CheckSlideStructure(shell,args[1],args[2]);
                     Console.WriteLine("PASS native presentation teardown with presenter notes and slideshow");
                 }
+                else if (args[0]=="pdf-edit") {
+                    await CheckBilingual(shell,args[1],args[2]);
+                    await CheckPdfEdits(shell,args[1],args[2]);
+                }
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {

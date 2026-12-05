@@ -209,6 +209,55 @@ jobs:
           name: R10-language-switch
           path: ${{ runner.temp }}/r10-language/gui
           retention-days: 14
+  r11-pdf-edit:
+    needs: [inputs, package]
+    if: >-
+      always() && !cancelled() && startsWith(github.head_ref, 'feature/r11-') &&
+      needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: MoDocs-R05-x64
+          run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/r11-pdf/packages
+      - name: Organize, annotate, undo and save PDFs on both distributions
+        env:
+          MODOCS_R11_PDF: 'true'
+        run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r11-pdf"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R11-pdf-edit
+          path: ${{ runner.temp }}/r11-pdf/gui
+          retention-days: 14
+  inspect-r11-pdf:
+    needs: [r11-pdf-edit]
+    if: always() && needs.r11-pdf-edit.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: R11-pdf-edit
+          path: ${{ runner.temp }}/r11
+      - name: Inspect saved PDFs with Poppler, independent of PDFium
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+          python3 src/windows/shell/test/inspect_pdf_edits.py "$RUNNER_TEMP/r11"
   r10-inline-tabs:
     needs: [inputs, package]
     if: >-
