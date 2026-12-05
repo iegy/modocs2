@@ -130,13 +130,18 @@ internal sealed partial class PdfViewer : Panel
         picture.Paint += PaintSelection;
         picture.MouseDown += async delegate(object sender, MouseEventArgs e) {
             if (e.Button != MouseButtons.Left || rendering || stopping || picture.Image == null || placingNote) return;
+            if (BeginAreaDrag(e.Location)) return;
             int current = ++gesture;
             anchor = pointer = e.Location; dragging = true; picture.Capture = true; canvas.Focus();
             try { await GetGlyphs(); if (current == gesture && !stopping) SelectDrag(); }
             catch (Exception) { if (!stopping) state.Text = WorkspaceText.Get("Text selection unavailable",arabic); }
         };
-        picture.MouseMove += delegate(object sender, MouseEventArgs e) { if (dragging) { pointer=e.Location; SelectDrag(); } };
-        picture.MouseUp += delegate(object sender, MouseEventArgs e) {
+        picture.MouseMove += delegate(object sender, MouseEventArgs e) {
+            if (MoveAreaDrag(e.Location)) return;
+            if (dragging) { pointer=e.Location; SelectDrag(); }
+        };
+        picture.MouseUp += async delegate(object sender, MouseEventArgs e) {
+            if (e.Button == MouseButtons.Left && await EndAreaDrag(e.Location)) return;
             if (e.Button == MouseButtons.Left && dragging) { pointer=e.Location; dragging=false; picture.Capture=false; SelectDrag(); }
         };
         WorkspaceText.AddCommand(bar,"Page text").Click += delegate { text.Visible = !text.Visible; if (text.Visible) text.Focus(); };
@@ -212,7 +217,7 @@ internal sealed partial class PdfViewer : Panel
         if (stopping || rendering || IsDisposed) return;
         rendering = true; bar.Enabled = false;
         try {
-            var reply = await worker.Call(new { path, page = index, zoom = percent });
+            var reply = await worker.Call(new { path, page = index, zoom = percent, password = openPassword });
             renderedWidth = 0;
             if (stopping || IsDisposed) return;
             var next = await Task.Run(delegate {

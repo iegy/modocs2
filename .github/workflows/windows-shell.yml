@@ -212,13 +212,13 @@ jobs:
   r11-pdf-edit:
     needs: [inputs, package]
     if: >-
-      always() && !cancelled() && startsWith(github.head_ref, 'feature/r11-') &&
+      always() && !cancelled() && (startsWith(github.head_ref, 'feature/r11-') || startsWith(github.head_ref, 'feature/r12-')) &&
       needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
     permissions:
       actions: read
       contents: read
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -254,10 +254,11 @@ jobs:
         with:
           name: R11-pdf-edit
           path: ${{ runner.temp }}/r11
-      - name: Inspect saved PDFs with Poppler, independent of PDFium
+      - name: Inspect saved PDFs with Poppler and qpdf, independent of PDFium
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils qpdf
           python3 src/windows/shell/test/inspect_pdf_edits.py "$RUNNER_TEMP/r11"
+          python3 src/windows/shell/test/inspect_pdf_advanced.py "$RUNNER_TEMP/r11"
   r10-inline-tabs:
     needs: [inputs, package]
     if: >-

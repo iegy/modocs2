@@ -51,6 +51,8 @@ internal sealed partial class Shell
         try {
             foreach (var tab in tabs.Pages.ToArray()) {
                 if (closing || tab.IsDisposed || !tab.Dirty || tab.Busy || (tab.ImageView == null && (tab.Editor == null || tab.Editor.IsDisconnected))) continue;
+                var settled = new TaskCompletionSource<bool>();
+                tab.Checkpoint = settled.Task;
                 tab.Busy = true;
                 try {
                     string target = RecoveryPath(tab);
@@ -75,7 +77,7 @@ internal sealed partial class Shell
                     }
                 } catch (Exception) {
                     message.Text = L("Recovery copy unavailable. Save a copy now.");
-                } finally { tab.Busy = false; }
+                } finally { tab.Busy = false; settled.TrySetResult(true); }
             }
         } finally { recovering = false; }
     }

@@ -1,4 +1,4 @@
-"""Private per-document PDFium worker. No form filling or action dispatch."""
+"""Private per-document PDFium worker. Forms are filled only through explicit commands; no action dispatch."""
 import ctypes
 import json
 import math
@@ -11,7 +11,9 @@ import sys
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
+import pdf_advanced
 import pdf_pages
+import pdf_secure
 
 from session_files import snapshot
 from worker import contain_process_tree
@@ -117,7 +119,7 @@ def render(document, index, zoom, target):
         w, h = (math.ceil(size * scale) for size in page.get_size())
         if min(w, h) < 1 or max(w, h) > 16384 or w * h > 12000000:
             raise ValueError("Page exceeds rendering budget")
-        image = page.render(scale=scale, force_bitmap_format=raw.FPDFBitmap_BGRA, may_draw_forms=False)
+        image = page.render(scale=scale, force_bitmap_format=raw.FPDFBitmap_BGRA, may_draw_forms=True)
         try:
             width, height = image.width, image.height
             size = width * height * 4
@@ -141,7 +143,7 @@ def thumbnail(document, index, target):
     try:
         width, height = page.get_size()
         scale = min(1, 160 / max(width, height, 1))
-        image = page.render(scale=scale, force_bitmap_format=raw.FPDFBitmap_BGRA, may_draw_forms=False)
+        image = page.render(scale=scale, force_bitmap_format=raw.FPDFBitmap_BGRA, may_draw_forms=True)
         try:
             w, h = image.width, image.height
             size = w * h * 4
@@ -190,12 +192,102 @@ def device_to_page(document, index, px, py, width, height):
         page.close()
 
 
-EDITS = {"rotate", "delete", "move", "insert", "highlight", "note", "remove_annotation"}
+def find_all(document, query, limit=2000):
+    """All case-insensitive matches in logical (reading) order, as native ranges."""
+    query = (query or "").strip()
+    if not query or len(query) > 200:
+        raise ValueError("Invalid search")
+    folded = query.casefold()
+    found = []
+    for index in range(len(document)):
+        page = document[index]
+        try:
+            text = page.get_textpage()
+            try:
+                value, native = logical_text(text)
+            finally:
+                text.close()
+        finally:
+            page.close()
+        lowered = value.casefold()
+        at = lowered.find(folded)
+        while at >= 0 and len(found) < limit:
+            chosen = native[at:at + len(query)]
+            found.append((index, min(chosen), max(chosen) + 1))
+            at = lowered.find(folded, at + 1)
+    return found
+
+
+def open_document(req, session, opened):
+    # The snapshot is taken once; a password retry reuses it.
+    if "data" not in opened:
+        opened["data"] = Path(snapshot(req["path"], session)).read_bytes()
+    data = opened["data"]
+    plain, state = pdf_secure.unlock(data, req.get("password"))
+    doc = pdf_pages.load(plain, password=None if state["editable"] else req.get("password"))
+    return doc, state
+
+
+def write_signatures(document, session):
+    found = pdf_advanced.signatures(document)
+    for slot, sig in enumerate(found):
+        (session / ("signature-%d.der" % slot)).write_bytes(sig.pop("contents"))
+    return found
+
+
+def prepare_signing(document, req, session):
+    x0, y0 = device_to_page(document, req["page"], req["px"], req["py"], req["width"], req["height"])
+    rect = [x0, y0, x0, y0]
+    if req.get("visible"):
+        x1, y1 = device_to_page(document, req["page"], req["px2"], req["py2"], req["width"], req["height"])
+        rect = [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
+    plain = pdf_secure.finalize(pdf_pages.to_bytes(document))
+    prepared, ranges, start, end = pdf_secure.prepare_signature(plain, req["page"], rect, reason=req.get("reason", ""))
+    (session / "prepared.pdf").write_bytes(prepared)
+    (session / "signed-content.bin").write_bytes(prepared[ranges[0]:ranges[0] + ranges[1]] +
+                                                 prepared[ranges[2]:ranges[2] + ranges[3]])
+    return dict(start=start, end=end)
+
+
+def publish_signed(req, session):
+    from session_files import save_copy
+    prepared = (session / "prepared.pdf").read_bytes()
+    der = (session / "signature.der").read_bytes()
+    signed = pdf_secure.embed_signature(prepared, req["start"], req["end"], der)
+
+    def writer(output):
+        with open(output, "wb") as stream:
+            stream.write(signed)
+    return save_copy(req["path_out"], ".pdf", writer, track_digest=True)
+
+
+EDITS = {"rotate", "delete", "move", "insert", "highlight", "note", "remove_annotation",
+         "watermark", "number", "redact", "redact_text", "remove_comments", "set_field", "stamp_image"}
+SESSION = None
+# Writing a new file from a restricted PDF needs the owner's modification rights.
+OWNER_ONLY = {"save", "extract", "split", "sign_prepare"}
+
+
+SAVE_OPTIONS = ("password", "owner", "compress", "metadata", "attachments", "javascript")
+
+
+def output_bytes(document, req):
+    """Serialize through qpdf: drops unreferenced objects (e.g. redacted
+    content) and applies the chosen protection and cleaning."""
+    options = {key: req.get(key) for key in SAVE_OPTIONS if req.get(key) not in (None, "", False)}
+    data = pdf_secure.finalize(pdf_pages.to_bytes(document), **options)
+    if len(data) > pdf_pages.MAX_INPUT:
+        raise ValueError("Output outside size budget")
+    return data
 
 
 def publish(document, req, session):
     from session_files import save_copy, update_owned_copy
-    writer = lambda output: pdf_pages.write(document, output)
+    data = output_bytes(document, req)
+
+    def writer(output):
+        with open(output, "wb") as stream:
+            stream.write(data)
     if req.get("expected_digest"):
         return update_owned_copy(req["path_out"], ".pdf", req["expected_digest"], writer)
     return save_copy(req["path_out"], ".pdf", writer, track_digest=True)
@@ -226,6 +318,42 @@ def edit(document, history, req):
             pdf_pages.note(document, req["page"], x, y, req["text"])
         elif cmd == "remove_annotation":
             pdf_pages.remove_annotation(document, req["page"], req["slot"])
+        elif cmd == "watermark":
+            pdf_advanced.watermark(document, req["pages"], req["text"], req.get("size", 48), req.get("color", "#C0392B"),
+                                   req.get("opacity", 0.25), req.get("diagonal", True))
+        elif cmd == "number":
+            pdf_advanced.number_pages(document, req["pages"], req.get("style", "n-of"), req.get("digits", "latin"),
+                                      req.get("position", "bottom-center"), req.get("start", 1), req.get("size", 11))
+        elif cmd == "redact":
+            rects = []
+            if "start" in req:
+                start, end = native_range(document, req["page"], req["start"], req["end"])
+                rects = pdf_advanced.text_boxes(document, req["page"], start, end)
+            for box in req.get("boxes", []):
+                x0, y0 = device_to_page(document, req["page"], box[0], box[1], req["width"], req["height"])
+                x1, y1 = device_to_page(document, req["page"], box[2], box[3], req["width"], req["height"])
+                rects.append([min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)])
+            if not rects:
+                raise ValueError("Nothing to redact")
+            pdf_advanced.redact(document, req["page"], rects)
+        elif cmd == "redact_text":
+            matches = find_all(document, req["query"]) if "query" in req else \
+                [(m["page"], m["start"], m["end"]) for m in req["matches"]]
+            if not matches:
+                raise ValueError("Nothing to redact")
+            by_page = {}
+            for page, start, end in matches:
+                by_page.setdefault(page, []).extend(pdf_advanced.text_boxes(document, page, start, end))
+            for page, rects in by_page.items():
+                pdf_advanced.redact(document, page, rects)
+        elif cmd == "remove_comments":
+            pdf_advanced.remove_comments(document)
+        elif cmd == "stamp_image":
+            points = [device_to_page(document, req["page"], x, y, req["width"], req["height"])
+                      for x, y in ((req["left"], req["bottom"]), (req["right"], req["bottom"]), (req["left"], req["top"]))]
+            pdf_advanced.stamp_image(document, req["page"], points, SESSION / "stamp.raw")
+        elif cmd == "set_field":
+            pdf_advanced.set_field(document, req["page"], req["slot"], req["value"])
     except Exception as exc:
         # Restore the exact previous state; a failed edit must not leave partial changes.
         restored = history.step(document, True)
@@ -242,18 +370,26 @@ class PartialEdit(Exception):
 
 def main():
     contain_process_tree()
-    session = Path(sys.argv[2])
+    global SESSION
+    session = SESSION = Path(sys.argv[2])
     doc = None
+    security = {}
+    opened = {}
     history = pdf_pages.History()
     try:
         for line in sys.stdin.buffer:
             try:
                 req = json.loads(line)
                 if doc is None:
-                    doc = pdfium.PdfDocument(snapshot(req["path"], session))
+                    doc, security = open_document(req, session, opened)
+                    opened.clear()
                     if len(doc) > pdf_pages.MAX_PAGES:
                         raise ValueError("Input outside page budget")
                 cmd = req.get("cmd")
+                if (cmd in EDITS or cmd in OWNER_ONLY) and not security["editable"]:
+                    raise ValueError("Editing restricted by the document owner")
+                if cmd == "export_text" and security.get("encrypted") and not (security.get("owner") or security.get("extractable")):
+                    raise ValueError("Copying restricted by the document owner")
                 if cmd == "find":
                     result = {"match": find_page(doc, req["page"], req["count"], req["query"])}
                 elif cmd == "glyphs":
@@ -298,6 +434,33 @@ def main():
                     result = dict(files=len(groups))
                 elif cmd == "save":
                     result = dict(digest=publish(doc, req, session))
+                elif cmd == "security":
+                    result = dict(security)
+                elif cmd == "fields":
+                    result = dict(fields=pdf_advanced.fields(doc))
+                elif cmd == "signatures":
+                    result = dict(signatures=write_signatures(doc, session))
+                elif cmd == "privacy":
+                    hidden = pdf_secure.scan(pdf_pages.to_bytes(doc))
+                    result = dict(hidden=hidden, comments=pdf_advanced.comment_count(doc),
+                                  sensitive=pdf_advanced.sensitive(doc))
+                elif cmd == "find_all":
+                    result = dict(matches=len(find_all(doc, req["query"])))
+                elif cmd == "compare":
+                    other = pdf_pages.open_input(req["other"])
+                    try:
+                        result = pdf_advanced.compare(doc, other)
+                    finally:
+                        other.close()
+                elif cmd == "export_text":
+                    from session_files import save_copy
+                    text = pdf_advanced.extract_text(doc)
+                    save_copy(req["path_out"], ".txt", lambda output: Path(output).write_text(text, encoding="utf-8-sig"))
+                    result = {}
+                elif cmd == "sign_prepare":
+                    result = prepare_signing(doc, req, session)
+                elif cmd == "sign_publish":
+                    result = dict(digest=publish_signed(req, session))
                 else:
                     result = render(doc, req["page"], req["zoom"], session / "page.bmp")
                 print(json.dumps(dict(ok=True, **result)), flush=True)

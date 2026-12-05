@@ -96,10 +96,17 @@ try {
     }
     if ($env:MODOCS_R11_PDF -eq 'true') {
         $failures = @()
-        foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
-            try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/pdf-$($test.Kind)" -PdfOnly }
-            catch { $failures += "$($test.Kind): $_" }
-        }
+        # Short-lived self-signed certificate for the R12 digital-signature check;
+        # its private key never leaves this runner and is deleted afterwards.
+        $signer = New-SelfSignedCertificate -Subject 'CN=MoDocs Test Signer' -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -KeyUsage DigitalSignature, NonRepudiation -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
+            -Provider 'Microsoft Enhanced RSA and AES Cryptographic Provider' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+        try {
+            foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+                try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/pdf-$($test.Kind)" -PdfOnly }
+                catch { $failures += "$($test.Kind): $_" }
+            }
+        } finally { Remove-Item "Cert:\CurrentUser\My\$($signer.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue }
         if ($failures.Count) { throw ($failures -join '; ') }
         return
     }

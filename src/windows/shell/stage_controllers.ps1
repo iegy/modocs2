@@ -33,6 +33,9 @@ try {
         if (!(Test-Path -LiteralPath ($file.FullName + 'c'))) { throw 'Missing compiled controller' }
         Remove-Item -LiteralPath $file.FullName
     }
+    # Fail the build, not the user's first PDF, if a binary wheel does not
+    # match the bundled interpreter. Pillow and lxml are not shipped.
+    & $python -B -s -c 'import sys, pikepdf, pypdfium2, olefile, fontTools.subset, pdf_secure, pdf_advanced; extra = sorted({m.split(".")[0] for m in sys.modules if m.split(".")[0] in ("PIL", "lxml")}); assert not extra, extra; print("PDF libraries", sys.version.split()[0], "pikepdf", pikepdf.__version__, "qpdf", pikepdf.__libqpdf_version__)'
 } finally {
     $env:PATH = $originalPath
     $env:PYTHONHOME = $originalPythonHome

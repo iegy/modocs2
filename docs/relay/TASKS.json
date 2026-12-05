@@ -439,7 +439,7 @@
       ],
       "work": "PPTX/ODP/PPT; template opening, slide insertion/duplication/deletion/reordering, themes, layouts, bilingual slide text, images, tables, shapes, transitions, slideshow, presenter notes, undo/redo, protected recovery and PDF/print/preview. Verify Mo Arabic on supported text contexts and record per-format fidelity in FORMAT-MATRIX.md.",
       "acceptance": "Round-trip and render comparisons.",
-      "status": "in_progress",
+      "status": "done",
       "evidence": [
         "Started from owner-verified develop ade10da36921b63dfd7ada75d2a4ff3a83a1bd07 on feature/r10-mo-slides. Native Impress routes admit ODP, instantiate OTP into ODP and POTX into PPTX, create blank ODP, and use the protected save, recovery, live PDF and print paths. Added native-engine fixtures and admission/format checks. Both packaged runs are pending; remaining R10 operations are open.",
         "Draft PR #20. Formats checkpoint d3108f6 passed CI 47425177027; Windows shell 47425176917 and engine-proof run 47425176966. Added bilingual contextual native Slide tools. Pinned Linux Impress 26.8.3.1 verified insertion, moving both ways, deletion, duplication, undo and redo by slide content in PPTX and ODP. Desktop save/reopen and presentation view acceptance remain pending.",
@@ -505,7 +505,8 @@
         "Exact-package baseline job 145763286765 confirmed the missing Home command and ToolStrip handle recreation from both directions on Windows Server. Both English-start cases stopped in shell cleanup on closing Calc after the switch back to English and a successful native frame close. Correct the verifier's multi-tab cleanup and check live viewport handles and click callback ordering.",
         "First candidate job 145766438534 showed the English-start Calc close stall remained in both memory policies and distributions. Prepare Home after hiding the document host and before showing the rebuilt controls. Add a no-switch close control and trace native close return, editor release and workspace refresh to distinguish any remaining stop.",
         "Windows job 145772878223 on 229bd09 passed all no-switch controls and Arabic-start phases. All four English-start cases stopped after Calc's native close reply and editor release but before the workspace refresh finished. Capture the UI stack and control events using the same package.",
-        "Same-package job 145776814406 sampled the UI waiting in the WinForms exception dialog. Synchronous repaint during ToolStripControlHost unparenting could still access the already-disposed tab icon. Move bitmap ownership and cleanup to the tab header, clear its image before teardown, and retain the Home switch and deferred live mirroring. The fixed packages need their own desktop validation."
+        "Same-package job 145776814406 sampled the UI waiting in the WinForms exception dialog. Synchronous repaint during ToolStripControlHost unparenting could still access the already-disposed tab icon. Move bitmap ownership and cleanup to the tab header, clear its image before teardown, and retain the Home switch and deferred live mirroring. The fixed packages need their own desktop validation.",
+        "Merged to develop through PR #1 after Windows shell run 47555715379 passed every job."
       ],
       "blocker": null
     },
@@ -517,8 +518,11 @@
       ],
       "work": "Choose compatible PDF library; rendering, search, create, merge/split/rotate/reorder/delete/extract pages, annotations and safe save.",
       "acceptance": "Independent PDF checks and malformed input tests on Windows.",
-      "status": "pending",
-      "evidence": [],
+      "status": "done",
+      "evidence": [
+        "feature/r11-pdf-foundation (PR #2, stacked on R10 PR #1). PDFium worker gains organize (rotate, move, delete, insert), extract and split, highlight and sticky notes, bounded undo/redo with rollback of failed edits, and create-only save or update of this tab's published copy with the previous version retained. Windows page organizer and close prompt for unsaved PDFs. 13 Python tests including malformed and out-of-budget input. Windows job r11-pdf-edit exercises both distributions; inspect-r11-pdf re-checks order, rotation, annotations, retained version and extract with Poppler. The first Windows run (47556665953) saved, retained and extracted correctly in both distributions but the smoke stalled on the synchronous unsaved-PDF prompt; 4b0aab5 answers it from the message loop.",
+        "Windows shell run 47561388092 at 5ce3095 passed r11-pdf-edit and the independent inspect-r11-pdf in both distributions (the unrelated ODP picker check passed on rerun). Merged to develop through PR #2. Document fixtures are now binary in .gitattributes so Windows checkouts keep their bytes."
+      ],
       "blocker": null
     },
     {
@@ -529,8 +533,10 @@
       ],
       "work": "Forms, signing (distinguish handwritten and digital), password encryption/decryption with correct password, compression, watermark, numbering, extraction, comparison, true redaction, supported original-text edits. Mo Smart Compare: text and visual differences for supported documents/PDF; Mo Privacy Shield: local discovery/review of supported hidden metadata, comments and sensitive text, safe export and verified removal. Verify Mo Arabic on supported text contexts and record per-format open/create/edit/save/print/export fidelity in FORMAT-MATRIX.md.",
       "acceptance": "Redaction extraction test, signature and encryption tests, fidelity limitations documented.",
-      "status": "pending",
-      "evidence": [],
+      "status": "in_progress",
+      "evidence": [
+        "feature/r12-advanced-pdf (PR #3, stacked on R11). Password prompt and view-only restricted PDFs, AES-256 protection and cleaning on save, watermark and Arabic page numbers, true redaction (selection, area, every match, Privacy Shield findings) with the rest of a touched line kept searchable, Mo Privacy Shield, form filling, handwritten signature image, SignedCms digital signature from the Windows store, offline verification, Mo Smart Compare and text export. Embedded fonts are shared and subset with fontTools. 21 PDF Python tests pass. Local simulation of the Windows outputs passed the independent qpdf/Poppler/pdfsig inspection; packaged Windows evidence pending. Fidelity limits are recorded in FORMAT-MATRIX.md."
+      ],
       "blocker": null
     },
     {
