@@ -94,6 +94,15 @@ try {
         if ($failures.Count) { throw ($failures -join '; ') }
         return
     }
+    if ($env:MODOCS_R13_BATCH -eq 'true') {
+        $failures = @()
+        foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+            try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/batch-$($test.Kind)" -BatchOnly }
+            catch { $failures += "$($test.Kind): $_" }
+        }
+        if ($failures.Count) { throw ($failures -join '; ') }
+        return
+    }
     if ($env:MODOCS_R11_PDF -eq 'true') {
         $failures = @()
         # Short-lived self-signed certificate for the R12 digital-signature check;

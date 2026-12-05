@@ -481,6 +481,10 @@ internal sealed partial class Shell
         recover.Click+=async delegate { await RestoreCopy(); };
         utilities.Controls.Add(recover);
         HomeCommand(utilities,"convert",L("Convert external file…"));
+        var batch=HomeButton(L("Mo Batch…"),false);
+        batch.Name="moBatch";
+        batch.Click+=async delegate { await OpenBatch(); };
+        utilities.Controls.Add(batch);
         var about=HomeButton(L("About MoDocs"),false);
         about.Name="about";
         about.Click+=delegate { ShowAbout(); };
