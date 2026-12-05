@@ -17,7 +17,16 @@ $oleWheel = Join-Path $Work 'olefile.zip'
 curl.exe --fail --location --silent --show-error --max-time 120 --output $oleWheel 'https://files.pythonhosted.org/packages/17/d3/b64c356a907242d719fc668b71befd73324e47ab46c8ebbbede252c154b2/olefile-0.47-py2.py3-none-any.whl'
 if ((Get-FileHash $oleWheel).Hash -ne '543c7da2a7adadf21214938bb79c83ea12b473a4b6ee4ad4bf854e7715e13d1f') { throw 'Unexpected olefile wheel digest' }
 Expand-Archive $oleWheel "$app/controller"
-Copy-Item "$PSScriptRoot\shared_office.py","$PSScriptRoot\office_profile.py","$PSScriptRoot\pdf_view.py","$PSScriptRoot\pdf_pages.py","$PSScriptRoot\editor_trace.py","$PSScriptRoot\arabic_tools.py","$PSScriptRoot\slide_arabic.py","$PSScriptRoot\calc_pivot.py","$PSScriptRoot\calc_table.py","$PSScriptRoot\binary_sheet.py","$PSScriptRoot\binary_slides.py","$PSScriptRoot\delimited.py","$PSScriptRoot\editor.py","$PSScriptRoot\export_service.py","$repo\src\windows\office\adapter.py","$repo\src\foundation\office_queue.py","$PSScriptRoot\session_files.py","$PSScriptRoot\writer_input.py","$repo\src\windows\office\worker.py","$repo\src\foundation\office_input.py" "$app\controller\"
+# R12: qpdf through pikepdf (protection, cleaning, compression, signature preparation).
+foreach ($pin in @(
+    @{Name='pikepdf'; Url='https://files.pythonhosted.org/packages/95/a0/125a50aeff58be0d5e6b44abc02b0064b1fe15b7e1ec36312b4be32cb61b/pikepdf-10.18.4-cp312-cp312-win_amd64.whl'; Hash='ebb5f825f5eaf4f444771055921b83a715b8ce60ad4f62381819dda989ee656c'},
+    @{Name='packaging'; Url='https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl'; Hash='81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2'})) {
+    $pinned = Join-Path $Work "$($pin.Name).zip"
+    curl.exe --fail --location --silent --show-error --max-time 120 --output $pinned $pin.Url
+    if ((Get-FileHash $pinned).Hash -ne $pin.Hash) { throw "Unexpected $($pin.Name) wheel digest" }
+    Expand-Archive $pinned "$app/controller"
+}
+Copy-Item "$PSScriptRoot\shared_office.py","$PSScriptRoot\office_profile.py","$PSScriptRoot\pdf_view.py","$PSScriptRoot\pdf_pages.py","$PSScriptRoot\pdf_secure.py","$PSScriptRoot\pdf_advanced.py","$PSScriptRoot\editor_trace.py","$PSScriptRoot\arabic_tools.py","$PSScriptRoot\slide_arabic.py","$PSScriptRoot\calc_pivot.py","$PSScriptRoot\calc_table.py","$PSScriptRoot\binary_sheet.py","$PSScriptRoot\binary_slides.py","$PSScriptRoot\delimited.py","$PSScriptRoot\editor.py","$PSScriptRoot\export_service.py","$repo\src\windows\office\adapter.py","$repo\src\foundation\office_queue.py","$PSScriptRoot\session_files.py","$PSScriptRoot\writer_input.py","$repo\src\windows\office\worker.py","$repo\src\foundation\office_input.py" "$app\controller\"
 Copy-Item "$repo\LICENSE","$PSScriptRoot\NOTICE.txt","$PSScriptRoot\QUICKSTART.txt" $app
 
 if ($VerifiedPortable) {

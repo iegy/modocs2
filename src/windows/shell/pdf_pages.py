@@ -121,6 +121,17 @@ def split_ranges(doc, ranges):
     return out
 
 
+def load(data, password=None):
+    """Open an editable document with the PDFium form environment ready."""
+    doc = pdfium.PdfDocument(data, password=password)
+    try:
+        doc.init_forms()
+    except Exception:
+        doc.close()
+        raise
+    return doc
+
+
 def to_bytes(doc):
     buffer = io.BytesIO()
     doc.save(buffer)
@@ -277,4 +288,4 @@ class History:
         target.append(to_bytes(doc))
         data = source.pop()
         doc.close()
-        return pdfium.PdfDocument(data)
+        return load(data)

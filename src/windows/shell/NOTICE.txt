@@ -32,3 +32,13 @@ Binary Word and Excel preflight uses the unmodified olefile 0.47 wheel under its
 license. The distribution includes controller/olefile/LICENSE.txt and the
 upstream wheel metadata. Source and license: https://github.com/decalage2/olefile
 Published source and wheel: https://pypi.org/project/olefile/0.47/
+
+PDF protection (AES-256 passwords), metadata cleaning, compression and signature
+preparation use the unmodified pikepdf 10.18.4 Windows x64 wheel (MPL-2.0), which
+includes qpdf (Apache-2.0) and its bundled runtime libraries, and the packaging 26.4
+wheel (Apache-2.0 or BSD-2-Clause). Full license texts, including the third-party
+notices for qpdf, zlib, libjpeg-turbo, OpenSSL and the Microsoft Visual C++ runtime,
+are included under controller/pikepdf-10.18.4.dist-info/licenses and
+controller/packaging-26.4.dist-info/licenses.
+Sources: https://github.com/pikepdf/pikepdf, https://github.com/qpdf/qpdf and
+https://pypi.org/project/pikepdf/10.18.4/ (MPL-2.0 source availability).
