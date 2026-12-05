@@ -1377,6 +1377,176 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned");
     }
 
+    // R13 Mo Automation: the rule-based assistant builds steps from an Arabic
+    // request and refuses an unsupported one; the builder adds and reorders a
+    // step and limits another with a rule; the recipe is saved, checked and
+    // run through staging folders, and only the finished copies are published.
+    static async Task CheckAutomation(Shell shell, string evidence) {
+        string root = Path.Combine(evidence, "automation-source"), output = Path.Combine(evidence, "automation-result");
+        Directory.CreateDirectory(root);
+        for (int i = 1; i <= 2; i++)
+            using (var photo = new Bitmap(300, 150, PixelFormat.Format24bppRgb)) {
+                using (var g = Graphics.FromImage(photo)) g.Clear(i == 1 ? Color.SteelBlue : Color.SeaGreen);
+                photo.Save(Path.Combine(root, "photo" + i + ".jpg"), ImageFormat.Jpeg);
+            }
+        File.WriteAllBytes(Path.Combine(root, "report.pdf"), MinimalPdf("Private Person"));
+        File.WriteAllText(Path.Combine(root, "notes.txt"), "passes through");
+        var originals = Directory.GetFiles(root).ToDictionary(f => f, File.ReadAllBytes);
+
+        var home = Children(shell).OfType<Button>().Single(b => b.Name == "moAutomation");
+        Require(home.Visible, "Mo Automation is on Home");
+        shell.BeginInvoke((Action)home.PerformClick);
+        await Wait(() => Application.OpenForms["MoAutomation"] != null, "Open Mo Automation from Home");
+        var box = Application.OpenForms["MoAutomation"];
+        Func<string, Control> named = name => box.Controls.Find(name, true).Single();
+        var summary = (Label)named("autoSummary");
+        var answer = (Label)named("autoAnswer");
+        var list = (ListBox)named("autoSteps");
+        Button build = (Button)named("autoBuild"), run = (Button)named("autoRun");
+        Func<string, bool, string> text = (label, arabic) => WorkspaceText.Get(label, arabic);
+        Require(!run.Enabled && list.Items.Count == 0 && named("autoAsk").AccessibilityObject.Name.Length > 0, "Nothing to run before steps exist");
+
+        named("autoAsk").Text = "ابعت الملفات بالإيميل";
+        build.PerformClick();
+        await Wait(() => answer.Text.Contains("ابعت"), "Unsupported request refused: " + answer.Text);
+        Require(list.Items.Count == 0, "A refused request adds no step");
+        named("autoAsk").Text = "صغّر الصور";
+        build.PerformClick();
+        await Wait(() => answer.Text == text("Resize to what size? For example: resize images to 1280.", false) ||
+            answer.Text == text("Resize to what size? For example: resize images to 1280.", true), "Ambiguous request asks: " + answer.Text);
+        Require(list.Items.Count == 0, "A question adds no step");
+        named("autoAsk").Text = "صغّر الصور إلى ٦٠ بكسل ثم رقّم من 01 بالأرقام العربية";
+        build.PerformClick();
+        await Wait(() => list.Items.Count == 2, "Assistant builds two steps: " + answer.Text);
+        list.SelectedIndex = 0;
+        await Wait(() => box.Controls.Find("autoParam_max_width", true).Length == 1, "Image step editor");
+        Require(((NumericUpDown)named("autoParam_max_width")).Value == 60 && ((NumericUpDown)named("autoParam_max_height")).Value == 60,
+            "Resize parsed from Arabic digits");
+        list.SelectedIndex = 1;
+        await Wait(() => box.Controls.Find("autoParam_digits", true).Length == 1, "Rename step editor");
+        Require(((ComboBox)named("autoParam_digits")).SelectedIndex == 1 && ((NumericUpDown)named("autoParam_pad")).Value == 2,
+            "Arabic numerals with two digits");
+        ((ComboBox)named("autoWhenType")).SelectedIndex = 1;
+        Require(list.Items[1].ToString().Contains(text("images", false)) || list.Items[1].ToString().Contains(text("images", true)),
+            "The rule shows in the step: " + list.Items[1]);
+        ((ComboBox)named("autoAddOp")).SelectedIndex = 4;
+        ((Button)named("autoAdd")).PerformClick();
+        await Wait(() => list.Items.Count == 3 && list.SelectedIndex == 2, "Builder adds the PDF step");
+        Require(((CheckBox)named("autoParam_metadata")).Checked, "PDF step removes metadata by default");
+        ((Button)named("autoUp")).PerformClick();
+        Require(list.SelectedIndex == 1 && list.Items[1].ToString().StartsWith("2. ") && !list.Items[1].ToString().Contains("{n}") && list.Items[2].ToString().Contains("{n}") &&
+            list.Items[2].ToString().StartsWith("3. "), "Step moved up: " + String.Join(" | ", list.Items.Cast<object>()));
+
+        named("autoSource").Text = root;
+        named("autoDestination").Text = output;
+        ((Button)named("autoCheck")).PerformClick();
+        await Wait(() => summary.Text == text("Every step has files to work on.", false) || summary.Text == text("Every step has files to work on.", true),
+            "Check finds files for every step: " + summary.Text);
+        string recipeName = "وصفة الاختبار " + Guid.NewGuid().ToString("N").Substring(0, 6);
+        named("autoName").Text = recipeName;
+        ((CheckBox)named("autoFavorite")).Checked = true;
+        ((Button)named("autoSave")).PerformClick();
+        var recipes = (ComboBox)named("autoRecipes");
+        await Wait(() => recipes.Items.Cast<object>().Any(i => i.ToString() == "★ " + recipeName), "Recipe saved as a favorite");
+        Capture(shell, evidence, "automation-recipe");
+
+        run.PerformClick();
+        await Wait(() => !run.Enabled, "Recipe run started");
+        await Wait(() => run.Enabled && !named("autoProgress").Visible, "Recipe finished: " + summary.Text, 120000);
+        Require(summary.Text == String.Format(text("Recipe finished: {0} files in the destination, {1} failed.", false), 4, 0) ||
+            summary.Text == String.Format(text("Recipe finished: {0} files in the destination, {1} failed.", true), 4, 0), "Recipe result: " + summary.Text);
+        var made = Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Require(made.SequenceEqual(new[] { "notes.txt", "photo1 ٠١.jpg", "photo2 ٠٢.jpg", "report.pdf" }), "Published results: " + String.Join(", ", made));
+        using (var photo = new Bitmap(Path.Combine(output, "photo1 ٠١.jpg")))
+            Require(photo.Width == 60 && photo.Height == 30, "Photo resized in the chain: " + photo.Size);
+        Require(File.ReadAllText(Path.Combine(output, "notes.txt")) == "passes through", "Unselected file passed through unchanged");
+        Require(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(output, "report.pdf"))).IndexOf("Private Person", StringComparison.Ordinal) < 0,
+            "PDF cleaned in the chain");
+        Require(originals.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) && Directory.GetFiles(root).Length == 4,
+            "Originals unchanged");
+        Require(!Directory.GetDirectories(Shell.BatchJournal, "stage-*").Any(), "No staging folder left behind");
+
+        ((Button)named("autoHistory")).PerformClick();
+        await Wait(() => ((ListView)named("autoResults")).VirtualListSize > 0, "History lists the run: " + summary.Text);
+        // Opt-in automatic runs: a weekly Windows scheduled task and watching
+        // the folder while MoDocs is open, taking only files added later.
+        Func<string> recipeId = () => (string)((List<Dictionary<string, object>>)recipes.Tag)
+            .Single(r => (string)r["name"] == recipeName)["id"];
+        ((CheckBox)named("autoWatch")).Checked = true;
+        ((ComboBox)named("autoSchedule")).SelectedIndex = 2;
+        ((ComboBox)named("autoDay")).SelectedIndex = 4;
+        shell.BeginInvoke((Action)((Button)named("autoSave")).PerformClick);
+        await Wait(() => Application.OpenForms["AutomationConsent"] != null, "Automatic runs ask first");
+        ((Button)Application.OpenForms["AutomationConsent"].Controls.Find("confirm", true).Single()).PerformClick();
+        await Wait(() => summary.Text.EndsWith(text("It will run automatically and take only files it has not processed before.", false)) ||
+            summary.Text.EndsWith(text("It will run automatically and take only files it has not processed before.", true)), "Automatic runs on: " + summary.Text, 30000);
+        string id = recipeId();
+        string task = Shell.ScheduledCommand(id);
+        Require(task != null && task.Contains("--run-recipe " + id) && task.Contains("Friday"), "Weekly scheduled task created: " + task);
+        Require(shell.WatchCount == 1, "Folder watched while MoDocs is open");
+        Require(await shell.RunUnattended(id, "schedule") == "nothing", "A scheduled run skips files already processed: " + shell.LastAutomationResult);
+        File.Copy(Path.Combine(root, "photo1.jpg"), Path.Combine(root, "photo3.jpg"));
+        await Wait(() => File.Exists(Path.Combine(output, "photo3 ٠١.jpg")), "Watched folder processes the new photo: " + shell.LastAutomationResult, 90000);
+        await Wait(() => shell.LastAutomationResult == "done", "Watched run finished: " + shell.LastAutomationResult, 30000);
+        Require(Directory.GetFiles(output).Length == 5, "Only the new file was processed: " + String.Join(", ", Directory.GetFiles(output).Select(Path.GetFileName)));
+        using (var photo = new Bitmap(Path.Combine(output, "photo3 ٠١.jpg")))
+            Require(photo.Width == 60 && photo.Height == 30, "Watched copy resized: " + photo.Size);
+        ((CheckBox)named("autoWatch")).Checked = false;
+        ((ComboBox)named("autoSchedule")).SelectedIndex = 0;
+        ((Button)named("autoSave")).PerformClick();
+        await Wait(() => shell.WatchCount == 0 && !Shell.HasScheduledTask(id), "Turning automatic runs off removes the task and the watch", 30000);
+        File.Copy(Path.Combine(root, "photo2.jpg"), Path.Combine(root, "photo4.jpg"));
+        await Task.Delay(6000);
+        Require(!Directory.GetFiles(output).Any(f => f.Contains("photo4")), "No run after watching stopped");
+
+        recipes.SelectedIndex = recipes.Items.Cast<object>().ToList().FindIndex(i => i.ToString() == "★ " + recipeName);
+        shell.BeginInvoke((Action)((Button)named("autoDeleteRecipe")).PerformClick);
+        await Wait(() => Application.OpenForms["AutomationDelete"] != null, "Delete prompt");
+        ((Button)Application.OpenForms["AutomationDelete"].Controls.Find("confirm", true).Single()).PerformClick();
+        await Wait(() => !recipes.Items.Cast<object>().Any(i => i.ToString().EndsWith(recipeName)), "Recipe deleted");
+        Capture(shell, evidence, "automation-result");
+        ((Button)named("cancel")).PerformClick();
+        await Wait(() => Application.OpenForms["MoAutomation"] == null, "Close Mo Automation");
+        Console.WriteLine("PASS Mo Automation: assistant refused and asked, built Arabic steps, builder rule and reorder, recipe saved, chain published resized, numbered and cleaned copies, weekly task and folder watch took only the new file");
+    }
+
+    // R13 measurement: a three-step recipe over 100 Office documents with
+    // Arabic names: to PDF, compressed without metadata, then numbered.
+    static async Task CheckAutomationScale(Shell shell, string evidence, string fixtures) {
+        string root = Path.Combine(evidence, "scale-documents"), output = Path.Combine(evidence, "scale-pdf");
+        Directory.CreateDirectory(root);
+        for (int i = 1; i <= 100; i++)
+            File.Copy(Path.Combine(fixtures, "writer.docx"), Path.Combine(root, "تقرير " + i.ToString("D3") + ".docx"));
+        var step = (Func<string, Dictionary<string, object>, Dictionary<string, object>>)((op, values) =>
+            new Dictionary<string, object> { { "op", op }, { "params", values } });
+        var recipe = new Dictionary<string, object> {
+            { "steps", new List<Dictionary<string, object>> {
+                step("office_pdf", new Dictionary<string, object>()),
+                step("pdf_clean", new Dictionary<string, object> { { "metadata", true }, { "compress", true } }),
+                step("rename", new Dictionary<string, object> { { "template", "{n} - {name}" }, { "pad", 3 } }) } },
+            { "on_error", "skip" }, { "collision", "stop" }, { "recursive", false }, { "include", new string[0] }, { "exclude", new string[0] } };
+        var run = new AutomationRun();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await shell.RunRecipe(recipe, root, output, run);
+        clock.Stop();
+        var made = Directory.Exists(output) ? Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
+        string report = String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}}}",
+            clock.Elapsed.TotalSeconds, clock.Elapsed.TotalSeconds / 100, made.Length, result["failed"],
+            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0);
+        File.WriteAllText(Path.Combine(evidence, "automation-scale.json"), report);
+        Console.WriteLine("Automation scale: " + report);
+        Require((string)result["state"] == "done" && Convert.ToInt32(result["failed"]) == 0 && made.Length == 100,
+            "100 documents through three steps: " + result["state"] + " " + result["error"] + " " + made.Length);
+        Require(made[0] == "001 - تقرير 001.pdf" && made[99] == "100 - تقرير 100.pdf", "Numbered PDF names: " + made[0] + " … " + made[99]);
+        Require(made.All(n => { var head = new byte[5]; using (var f = File.OpenRead(Path.Combine(output, n))) f.Read(head, 0, 5);
+            return System.Text.Encoding.ASCII.GetString(head) == "%PDF-"; }), "Every result is a PDF");
+        Require(Directory.GetFiles(root).Length == 100 && !Directory.GetDirectories(Shell.BatchJournal, "stage-*").Any(),
+            "Originals kept and no staging left behind");
+        Console.WriteLine("PASS Mo Automation measured: 100 Office documents to compressed, cleaned, numbered PDFs in " +
+            clock.Elapsed.TotalSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " s");
+    }
+
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {
         string root = Path.GetFullPath(Path.Combine(fixtures, ".."));
         string source = Path.Combine(evidence, "pdf-advanced-source.pdf");
@@ -3723,7 +3893,11 @@ internal static class WorkspaceSmoke
                     await CheckPdfEdits(shell,args[1],args[2]);
                     await CheckPdfAdvanced(shell,args[1],args[2]);
                 }
-                else if (args[0]=="batch") await CheckBatch(shell,args[1],args[2]);
+                else if (args[0]=="batch") {
+                    await CheckBatch(shell,args[1],args[2]);
+                    await CheckAutomation(shell,args[1]);
+                }
+                else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")
                     await CheckLanguageSwitch(shell,args[1],args[2],args[0]=="language-ar");
                 else if (args[0]=="language-restart-ar" || args[0]=="language-restart-en") {

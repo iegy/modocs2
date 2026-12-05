@@ -97,9 +97,12 @@ try {
     if ($env:MODOCS_R13_BATCH -eq 'true') {
         $failures = @()
         foreach ($test in @(@{App=$app; Kind='installed'},@{App=$portableApp; Kind='portable'})) {
+            # The 100-document measurement runs once, on the portable copy.
+            $env:MODOCS_AUTOMATION_SCALE = if ($test.Kind -eq 'portable') { 'true' } else { 'false' }
             try { & "$PSScriptRoot/workspace/run.ps1" -App $test.App -Evidence "$evidence/batch-$($test.Kind)" -BatchOnly }
             catch { $failures += "$($test.Kind): $_" }
         }
+        Remove-Item Env:MODOCS_AUTOMATION_SCALE -ErrorAction SilentlyContinue
         if ($failures.Count) { throw ($failures -join '; ') }
         return
     }

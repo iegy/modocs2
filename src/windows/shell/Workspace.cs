@@ -485,6 +485,10 @@ internal sealed partial class Shell
         batch.Name="moBatch";
         batch.Click+=async delegate { await OpenBatch(); };
         utilities.Controls.Add(batch);
+        var automation=HomeButton(L("Mo Automation…"),false);
+        automation.Name="moAutomation";
+        automation.Click+=async delegate { await OpenAutomation(); };
+        utilities.Controls.Add(automation);
         var about=HomeButton(L("About MoDocs"),false);
         about.Name="about";
         about.Click+=delegate { ShowAbout(); };
