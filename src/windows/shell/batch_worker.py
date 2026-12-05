@@ -67,6 +67,9 @@ class Worker:
             if req.get("kind") == "organize":
                 plan = be.organize_plan(entries, req["root"], req.get("by", "type"), req.get("mode", "copy"),
                                         req.get("destination"), req.get("labels"), req.get("collision", "suffix"))
+            elif req.get("kind") == "images":
+                plan = be.image_plan(entries, req["root"], req.get("rules") or {}, req.get("output", "keep"),
+                                     req.get("destination"), req.get("collision", "suffix"))
             elif req.get("kind") == "rename":
                 plan = be.rename_plan(entries, req["root"], req.get("rules") or {}, req.get("mode", "copy"),
                                       req.get("destination"), req.get("collision", "suffix"))
@@ -76,10 +79,12 @@ class Worker:
             path = self.session / "plan.json"
             path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
             return {"id": plan["id"], "plan_file": str(path), "summary": plan["summary"], "blocked": plan["blocked"],
-                    "count": len(plan["items"])}
+                    "count": len(plan["items"]), "unsupported": plan.get("unsupported", 0)}
         if cmd == "run":
             if self.plan is None or self.plan["id"] != req.get("id"):
                 raise be.BatchError("PlanChanged")
+            if self.plan["kind"] == "images":
+                raise be.BatchError("ImagesRunInShell")
             if self.plan["mode"] == "inplace" and not req.get("confirmed"):
                 raise be.BatchError("ConfirmationRequired")
             self.runner = be.Runner(self.plan, req["journal"], req.get("on_error", "stop"))

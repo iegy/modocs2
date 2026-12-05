@@ -368,6 +368,32 @@ def rename_plan(entries, root, rules, mode="copy", destination=None, collision="
     return _resolve(plan, collision)
 
 
+IMAGE_INPUT = {".jpg", ".jpeg", ".png"}
+IMAGE_OUTPUT = {"keep": None, "jpeg": ".jpg", "png": ".png"}
+
+
+def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
+    """Plan converted copies of JPEG and PNG images. The shell decodes and
+    encodes the pixels; originals are never modified, so images always go to
+    another folder. Other files are counted as unsupported and left alone."""
+    if output not in IMAGE_OUTPUT:
+        raise BatchError("UnknownImageFormat")
+    plan = _new_plan("images", "copy", root, destination)
+    plan["output"] = output
+    plan["unsupported"] = 0
+    index = 0
+    for entry in entries:
+        if entry.ext.casefold() not in IMAGE_INPUT:
+            plan["unsupported"] += 1
+            continue
+        stem = new_name(entry, index, dict(rules, keep_extension=False))
+        index += 1
+        extension = IMAGE_OUTPUT[output] or (".jpg" if entry.ext.casefold() == ".jpeg" else entry.ext.casefold())
+        folder = Path(plan["base"], *Path(entry.rel).parent.parts)
+        plan["items"].append({"source": str(entry.path), "target": str(folder / (stem + extension)), "size": entry.size})
+    return _resolve(plan, collision)
+
+
 def organize_plan(entries, root, by="type", mode="copy", destination=None, labels=None, collision="suffix"):
     plan = _new_plan("organize", mode, root, destination)
     labels = labels or {}

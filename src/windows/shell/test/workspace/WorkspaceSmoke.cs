@@ -1259,9 +1259,59 @@ internal static class WorkspaceSmoke
             "One group of identical photos: " + summary.Text);
         Require(untouched(), "Duplicate search deletes nothing");
         Capture(shell, evidence, "batch-duplicates");
+
+        // Image copies: resized, turned upright, watermarked, metadata dropped.
+        string pictures = Path.Combine(evidence, "batch-pictures"), web = Path.Combine(evidence, "batch-web");
+        Directory.CreateDirectory(pictures);
+        using (var photo = new Bitmap(400, 200, PixelFormat.Format24bppRgb)) {
+            using (var g = Graphics.FromImage(photo)) { g.Clear(Color.SteelBlue); g.FillRectangle(Brushes.Orange, 0, 0, 40, 200); }
+            Func<int, short, byte[], PropertyItem> tag = (id, type, value) => {
+                var item = (PropertyItem)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(PropertyItem));
+                item.Id = id; item.Type = type; item.Len = value.Length; item.Value = value;
+                return item;
+            };
+            photo.SetPropertyItem(tag(0x0112, 3, new byte[] { 6, 0 }));
+            photo.SetPropertyItem(tag(0x010E, 2, System.Text.Encoding.ASCII.GetBytes("private caption\0")));
+            photo.Save(Path.Combine(pictures, "photo.jpg"), ImageFormat.Jpeg);
+        }
+        using (var logo = new Bitmap(300, 300, PixelFormat.Format32bppArgb)) logo.Save(Path.Combine(pictures, "logo.png"), ImageFormat.Png);
+        File.WriteAllText(Path.Combine(pictures, "notes.txt"), "not an image");
+        using (var check = Image.FromFile(Path.Combine(pictures, "photo.jpg")))
+            Require(check.PropertyIdList.Contains(0x0112) && check.PropertyIdList.Contains(0x010E), "Test photo carries orientation and a caption");
+        ((ComboBox)named("batchOperation")).SelectedIndex = 3;
+        Require(((RadioButton)named("batchCopy")).Checked && !named("batchInPlace").Enabled && named("batchWatermark").Visible, "Image copies only");
+        named("batchSource").Text = pictures;
+        named("batchDestination").Text = web;
+        named("batchTemplate").Text = "{name}-web";
+        ((NumericUpDown)named("batchMaxWidth")).Value = 100;
+        ((NumericUpDown)named("batchMaxHeight")).Value = 100;
+        named("batchWatermark").Text = "مسودة";
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview image copies: " + summary.Text);
+        Require(preview.VirtualListSize == 2 && summary.Text.Contains("1"), "Two images planned, the text file left out: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || File.Exists(Path.Combine(web, "photo-web.jpg")), "Image run started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 2, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 2, 0), "Image result: " + summary.Text);
+        using (var copy = new Bitmap(Path.Combine(web, "photo-web.jpg"))) {
+            Require(copy.Width == 50 && copy.Height == 100, "Photo turned upright and fitted: " + copy.Size);
+            Require(!copy.PropertyIdList.Contains(0x0112) && !copy.PropertyIdList.Contains(0x010E), "Copy has no orientation or caption");
+            var top = copy.GetPixel(25, 3);
+            Require(top.R > 200 && top.G > 100 && top.B < 120, "The orange edge is now on top: " + top);
+        }
+        using (var copy = new Bitmap(Path.Combine(web, "logo-web.png"))) {
+            Require(copy.Width == 100 && copy.Height == 100 && copy.GetPixel(2, 2).A == 0, "PNG keeps transparency");
+            bool stamped = false;
+            for (int y = 60; y < 100 && !stamped; y++) for (int x = 0; x < 100; x++) if (copy.GetPixel(x, y).A > 0) { stamped = true; break; }
+            Require(stamped, "Watermark drawn near the bottom");
+        }
+        Require(Directory.GetFiles(web).Length == 2 && File.ReadAllText(Path.Combine(pictures, "notes.txt")) == "not an image" &&
+            new FileInfo(Path.Combine(pictures, "photo.jpg")).Length > 0, "Only finished copies published; originals kept");
+        Capture(shell, evidence, "batch-images");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted");
     }
 
     static async Task CheckPdfAdvanced(Shell shell, string evidence, string fixtures) {

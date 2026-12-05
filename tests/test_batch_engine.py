@@ -131,6 +131,32 @@ class Plans(Base):
         self.assertEqual(targets, ["Other/c.xyz", "PDF/b.pdf", "صور/a.png"])
 
 
+class ImagePlans(Base):
+    def test_images_plan_only_jpeg_and_png_into_another_folder(self):
+        for name in ("b.PNG", "a.jpeg", "c.jpg", "notes.txt", "scan.tif"):
+            write(self.root / name)
+        write(self.out / "c.png")
+        entries = be.sort_entries(be.scan(self.root))
+        plan = be.image_plan(entries, self.root, {"template": "{name}-web"}, "png", self.out)
+        self.assertEqual(plan["unsupported"], 2)
+        self.assertEqual([Path(i["target"]).name for i in plan["items"]], ["a-web.png", "b-web.png", "c-web.png"])
+        kept = be.image_plan(entries, self.root, {}, "keep", self.out)
+        self.assertEqual([Path(i["target"]).name for i in kept["items"]], ["a.jpg", "b.png", "c.jpg"])
+        with self.assertRaises(be.BatchError) as raised:
+            be.image_plan(entries, self.root, {}, "keep", self.root / "inside")
+        self.assertEqual(str(raised.exception), "DestinationInsideSource")
+        with self.assertRaises(be.BatchError):
+            be.image_plan(entries, self.root, {}, "webp", self.out)
+
+    def test_copy_journal_from_the_shell_is_cleaned_on_recover(self):
+        part = write(self.out / ".mo-batch-x-0.part")
+        self.journal.mkdir()
+        (self.journal / "journal-x.jsonl").write_text('{"begin": true, "mode": "copy", "kind": "images"}\n'
+                                                      '{"part": "%s"}\n' % str(part).replace("\\", "\\\\"), encoding="utf-8")
+        self.assertEqual([r["action"] for r in be.recover(self.journal)], ["cleaned"])
+        self.assertFalse(part.exists())
+
+
 class Running(Base):
     def test_copy_keeps_sources_and_is_create_only(self):
         for name in ["one.txt", "two.txt"]:

@@ -42,6 +42,13 @@ internal sealed partial class Shell
             case "DiskFull": return L("The disk is full. No file was left half-written.");
             case "StoppedOnError": return L("Stopped at the first error.");
             case "UndoIncomplete": return L("Some files could not be restored.");
+            case "Exists": return L("Name already used");
+            case "UnsupportedImage": return L("Only single-frame JPEG and PNG images are supported.");
+            case "ImageTooLarge": return L("The image is larger than 24 megapixels or 100 MB.");
+            case "ImageMemoryPressure": return L("Not enough free memory for this image.");
+            case "UnreadableImage": return L("The image could not be read.");
+            case "SourceMissing": return L("The file was moved or deleted.");
+            case "LocalImageRequired": case "RedirectedImage": case "UnsupportedImagePath": return L("Only images on a local drive are supported.");
             default: return L("The batch could not be completed.") + " (" + code + ")";
         }
     }
@@ -129,8 +136,8 @@ internal sealed partial class Shell
             row(caption(L("Only files matching")), include, caption(L("Skip files matching")), exclude);
             row(null, recursive, null, null);
 
-            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates" },
-                new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files") }, L("Operation"));
+            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images" },
+                new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files"), L("Convert images") }, L("Operation"));
             var sort = BatchChoice("batchSort", new[] { "name", "date", "size", "type" },
                 new[] { L("Name"), L("Date modified"), L("Size"), L("Type") }, L("Order"));
             var descending = new CheckBox { Name = "batchDescending", Text = L("Descending"), AutoSize = true };
@@ -165,6 +172,30 @@ internal sealed partial class Shell
                 new[] { L("By type"), L("By year and month"), L("By size") }, L("Organize"));
             var byCaption = caption(L("Organize"));
             row(byCaption, by, null, null);
+
+            var imageRows = new List<Control>();
+            Action<Control, Control, Control, Control> imageRow = (a, b, c, d) => {
+                row(a, b, c, d);
+                foreach (var control in new[] { a, b, c, d }) if (control != null) imageRows.Add(control);
+            };
+            var maxWidth = new NumericUpDown { Name = "batchMaxWidth", Minimum = 0, Maximum = 20000, Value = 1920, Width = 90, AccessibleName = L("Maximum width") };
+            var maxHeight = new NumericUpDown { Name = "batchMaxHeight", Minimum = 0, Maximum = 20000, Value = 1920, Width = 90, AccessibleName = L("Maximum height") };
+            tip.SetToolTip(maxWidth, L("0 keeps the size. Images are never enlarged."));
+            var format = BatchChoice("batchFormat", new[] { "keep", "jpeg", "png" },
+                new[] { L("Keep the format"), "JPEG", "PNG" }, L("Format"));
+            var quality = new NumericUpDown { Name = "batchQuality", Minimum = 1, Maximum = 100, Value = 85, Width = 90, AccessibleName = L("JPEG quality") };
+            var watermark = field("batchWatermark", L("Watermark text"));
+            var position = BatchChoice("batchPosition", new[] { "end", "start", "center" },
+                new[] { L("Corner at the end of the text"), L("Corner at the start of the text"), L("Center") }, L("Watermark position"));
+            var opacity = new NumericUpDown { Name = "batchOpacity", Minimum = 10, Maximum = 100, Value = 40, Width = 90, AccessibleName = L("Opacity %") };
+            var keepDate = new CheckBox { Name = "batchKeepDate", Text = L("Keep the date modified"), AutoSize = true, Checked = true };
+            var metadataNote = new Label { Text = L("Copies never carry location, camera or other metadata. Phone photos are turned upright first."),
+                AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 6, 3, 3) };
+            imageRow(caption(L("Maximum width")), maxWidth, caption(L("Maximum height")), maxHeight);
+            imageRow(caption(L("Format")), format, caption(L("JPEG quality")), quality);
+            imageRow(caption(L("Watermark text")), watermark, caption(L("Watermark position")), position);
+            imageRow(caption(L("Opacity %")), opacity, null, keepDate);
+            imageRow(null, metadataNote, null, null);
 
             var copy = new RadioButton { Name = "batchCopy", Text = L("Copy results to another folder"), AutoSize = true, Checked = true };
             var inPlace = new RadioButton { Name = "batchInPlace", Text = L("Rename or move the original files"), AutoSize = true };
@@ -212,17 +243,23 @@ internal sealed partial class Shell
             box.Controls.Add(form);
             box.Controls.Add(actions);
 
-            string planId = null, planMode = null;
+            string planId = null, planMode = null, planKind = null;
+            List<Dictionary<string, object>> planItems = null;
+            ImageBatchRun images = null;
             bool active = false, closeWhenDone = false;
             var poll = new Timer { Interval = 200 };
 
             Action refresh = delegate {
                 string kind = BatchKey(operation);
-                foreach (var control in renameRows) control.Visible = kind == "rename";
+                foreach (var control in renameRows) control.Visible = kind == "rename" || kind == "images";
+                foreach (var control in imageRows) control.Visible = kind == "images";
+                if (kind == "images" && !copy.Checked) copy.Checked = true;
                 by.Visible = byCaption.Visible = kind == "organize";
                 foreach (Control control in form.Controls) if (!(control is Label)) control.Enabled = !active;
                 if (!active) {
                     copy.Enabled = inPlace.Enabled = collision.Enabled = errors.Enabled = kind != "duplicates";
+                    inPlace.Enabled = kind != "duplicates" && kind != "images";
+                    quality.Enabled = BatchKey(format) != "png";
                     destination.Enabled = destinationBrowse.Enabled = kind != "duplicates" && copy.Checked;
                 }
                 plan.Text = kind == "duplicates" ? L("Search") : L("Preview");
@@ -258,7 +295,7 @@ internal sealed partial class Shell
                     { "include", Patterns(include.Text) }, { "exclude", Patterns(exclude.Text) },
                     { "sort", BatchKey(sort) }, { "descending", descending.Checked }, { "kind", BatchKey(operation) },
                     { "mode", copy.Checked ? "copy" : "inplace" }, { "destination", destination.Text.Trim() },
-                    { "collision", BatchKey(collision) }, { "by", BatchKey(by) }, { "labels", labels },
+                    { "collision", BatchKey(collision) }, { "by", BatchKey(by) }, { "labels", labels }, { "output", BatchKey(format) },
                     { "rules", new Dictionary<string, object> {
                         { "template", template.Text }, { "prefix", prefix.Text }, { "suffix", suffix.Text },
                         { "find", find.Text }, { "replace", replace.Text }, { "case", BatchKey(letterCase) },
@@ -300,7 +337,11 @@ internal sealed partial class Shell
                         String.Format(L("Cancelled after {0} files. The originals were not changed."), done)) :
                     (planMode == "inplace" ? L("Failed. Every file was restored.") + " " : "") + BatchMessage(error ?? "Failed");
                 rows.Clear();
-                if (status.ContainsKey("report"))
+                if (status.ContainsKey("outcomes"))
+                    foreach (Dictionary<string, object> o in (IEnumerable)status["outcomes"])
+                        rows.Add(new[] { (string)o["source"], o["target"] as string ?? "", (string)o["outcome"] == "done" ? L("Done") :
+                            L("Failed") + (o["error"] != null ? " (" + BatchMessage((string)o["error"]) + ")" : "") });
+                else if (status.ContainsKey("report"))
                     foreach (Dictionary<string, object> o in (IEnumerable)readReport((string)status["report"]))
                         rows.Add(new[] { (string)o["source"], o["target"] as string ?? "", (string)o["outcome"] == "done" ? L("Done") :
                             L("Failed") + (o["error"] != null ? " (" + o["error"] + ")" : "") });
@@ -310,7 +351,7 @@ internal sealed partial class Shell
             poll.Tick += async delegate {
                 poll.Stop();
                 Dictionary<string, object> status;
-                try { status = await BatchWorker.Call(new { cmd = "status" }); }
+                try { status = images != null ? images.Status() : await BatchWorker.Call(new { cmd = "status" }); }
                 catch (Exception ex) { fail(ex); active = false; progress.Visible = false; refresh(); return; }
                 string state = (string)status["state"];
                 int total = status.ContainsKey("total") ? Convert.ToInt32(status["total"]) : 0;
@@ -324,6 +365,7 @@ internal sealed partial class Shell
                     return;
                 }
                 active = false;
+                images = null;
                 progress.Visible = false;
                 pause.Text = L("Pause");
                 try { showResult(status); } catch (Exception ex) { fail(ex); }
@@ -346,7 +388,9 @@ internal sealed partial class Shell
                     var full = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }
                         .Deserialize<Dictionary<string, object>>(File.ReadAllText((string)reply["plan_file"]));
                     rows.Clear();
-                    foreach (Dictionary<string, object> item in (IEnumerable)full["items"])
+                    planItems = ((IEnumerable)full["items"]).Cast<Dictionary<string, object>>().ToList();
+                    planKind = (string)full["kind"];
+                    foreach (Dictionary<string, object> item in planItems)
                         rows.Add(new[] { (string)item["source"], (string)item["target"],
                             BatchStatus((string)item["status"], item.ContainsKey("problem") ? (string)item["problem"] : null) });
                     preview.VirtualListSize = rows.Count;
@@ -357,7 +401,9 @@ internal sealed partial class Shell
                     planMode = (string)req["mode"];
                     summary.Text = String.Format(L("{0} files: {1} ready, {2} unchanged, {3} skipped."), rows.Count,
                         count("ok"), count("unchanged"), count("conflict") + count("invalid")) +
-                        (blocked ? " " + L("A name is already used, so the plan stops before running.") : "");
+                        (blocked ? " " + L("A name is already used, so the plan stops before running.") : "") +
+                        (reply.ContainsKey("unsupported") && Convert.ToInt32(reply["unsupported"]) > 0 ?
+                            " " + String.Format(L("{0} files are not JPEG or PNG and were left out."), reply["unsupported"]) : "");
                 } catch (Exception ex) { fail(ex); planId = null; }
                 refresh();
             };
@@ -369,6 +415,13 @@ internal sealed partial class Shell
                     String.Format(L("Rename or move {0} original files? If anything fails, every file is restored."), rows.Count),
                     "Run") != DialogResult.Yes) return;
                 try {
+                    if (planKind == "images") {
+                        images = new ImageBatchRun(planId, planItems, new ImageBatchOptions {
+                            MaxWidth = (int)maxWidth.Value, MaxHeight = (int)maxHeight.Value, Output = BatchKey(format),
+                            Quality = (int)quality.Value, Watermark = watermark.Text, Position = BatchKey(position),
+                            Opacity = (int)opacity.Value, KeepDate = keepDate.Checked, OnError = BatchKey(errors) }, batchJournal);
+                        images.Start();
+                    } else
                     await BatchWorker.Call(new { cmd = "run", id = planId, journal = batchJournal, confirmed = inplace,
                         on_error = BatchKey(errors) });
                     planId = null;
@@ -378,10 +431,12 @@ internal sealed partial class Shell
                 } catch (Exception ex) { fail(ex); }
             };
             pause.Click += async delegate {
+                if (images != null) { if (pause.Text == L("Pause")) images.Pause(); else images.Resume(); return; }
                 try { await BatchWorker.Call(new { cmd = pause.Text == L("Pause") ? "pause" : "resume" }); }
                 catch (Exception ex) { fail(ex); }
             };
             stop.Click += async delegate {
+                if (images != null) { images.Cancel(); return; }
                 try { await BatchWorker.Call(new { cmd = "cancel" }); } catch (Exception ex) { fail(ex); }
             };
             undo.Click += async delegate {
@@ -404,10 +459,12 @@ internal sealed partial class Shell
                 if (WorkspacePrompt("BatchCloseRunning", L("Mo Batch"),
                     L("A batch is running. Cancel it and close? An in-place run restores every file."), "Cancel run") != DialogResult.Yes) return;
                 closeWhenDone = true;
+                if (images != null) { images.Cancel(); return; }
                 try { await BatchWorker.Call(new { cmd = "cancel" }); } catch (Exception ex) { fail(ex); }
             };
             operation.SelectedIndexChanged += delegate { refresh(); };
             copy.CheckedChanged += delegate { refresh(); };
+            format.SelectedIndexChanged += delegate { refresh(); };
             refresh();
             Colorize(box);
             box.ShowDialog(this);
