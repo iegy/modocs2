@@ -253,7 +253,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # The archived R10 baseline artifacts belong to iegy/modocs runs. Other
+      # repositories measure the candidate package alone.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: github.repository == 'iegy/modocs'
         with:
           artifact-ids: 15918571734
           run-id: 47485733703
@@ -267,7 +270,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/r10-opening/after
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: needs.inputs.outputs.package_run == '47485733703'
+        if: github.repository == 'iegy/modocs' && needs.inputs.outputs.package_run == '47485733703'
         with:
           artifact-ids: 15912444210
           run-id: 47473057619
@@ -276,6 +279,16 @@ jobs:
       - name: Measure blank document opening, activation and first edit
         run: |
           $root = "$env:RUNNER_TEMP/r10-opening"
+          if (!(Test-Path "$root/before")) {
+            # No archived baseline: measure the verified candidate package on its own.
+            $candidate = Get-ChildItem "$root/after" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
+            $manifest = Get-Content (Join-Path $candidate.DirectoryName SHA256SUMS)
+            $check = @($manifest | Where-Object { $_ -match '^[a-f0-9]{64}  MoDocs-portable-x64\.zip$' })
+            if ($check.Count -ne 1) { throw 'Candidate Portable hash missing from its package manifest' }
+            ./src/windows/shell/test/workspace/opening-probe.ps1 -Baseline $candidate.FullName -BaselineSha256 $check[0].Substring(0,64) -Evidence "$root/evidence"
+            "Single-package opening measurement (no archived baseline in $env:GITHUB_REPOSITORY)." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
           $baseline = Get-ChildItem "$root/before" -Recurse -File -Filter MoDocs-portable-x64.zip | Select-Object -First 1
           $argsForProbe = @{ Baseline = $baseline.FullName; Evidence = "$root/evidence" }
           if (Test-Path "$root/after") {
