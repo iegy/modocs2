@@ -1872,6 +1872,88 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS Image viewer: BMP, GIF, TIFF and ICO open view-only; two-page TIFF and animated GIF refused; originals untouched");
     }
 
+    // What a scanner hands over, replayed from files: WIA's own ImageFile object loads each file the way a
+    // device returns it, then the real transfer code turns it into pages. No scanner is needed.
+    static void CheckScanTransfer(string evidence) {
+        softFailures.Clear();
+        string work = Path.Combine(evidence, "scan-transfer");
+        Directory.CreateDirectory(work);
+        Type wia = Type.GetTypeFromProgID("WIA.ImageFile");
+        Console.WriteLine("WIA ImageFile available: " + (wia != null));
+        Func<string, List<string>> receive = delegate(string native) {
+            string folder = Path.Combine(work, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            object image = null;
+            try {
+                if (wia == null) return ScanImaging.ToPngPages(native, folder);
+                image = Activator.CreateInstance(wia);
+                wia.InvokeMember("LoadFile", System.Reflection.BindingFlags.InvokeMethod, null, image, new object[] { native });
+                var pages = Shell.SaveAcquired(image, folder);
+                Soft(Directory.GetFiles(folder).Length == pages.Count, "Only the pages stay in the scan folder: " + Directory.GetFiles(folder).Length + " files for " + pages.Count + " pages");
+                return pages;
+            } finally { if (image != null) System.Runtime.InteropServices.Marshal.ReleaseComObject(image); }
+        };
+        // A4 at 600 dpi as BMP: 35 megapixels, over the 24-megapixel limit of the ordinary loader.
+        string big = Path.Combine(work, "a4-600.bmp");
+        using (var sheet = new Bitmap(4960, 7016, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+            sheet.SetResolution(600, 600);
+            using (var paint = Graphics.FromImage(sheet)) { paint.Clear(Color.White); paint.FillRectangle(Brushes.Black, 400, 400, 2000, 300); }
+            sheet.Save(big, System.Drawing.Imaging.ImageFormat.Bmp);
+        }
+        var bigPages = receive(big);
+        Soft(bigPages.Count == 1, "A4 BMP gives one page: " + bigPages.Count);
+        if (bigPages.Count == 1) {
+            var page = ScanImaging.Load(bigPages[0]);
+            Soft(Math.Max(page.Image.Width, page.Image.Height) <= ScanImaging.MaxSide && page.Image.Height > page.Image.Width,
+                "A4 page is bounded and portrait: " + page.Image.Size);
+            Soft(page.Dpi > 340 && page.Dpi < 380, "Physical size kept (about 359 dpi): " + page.Dpi);
+            // The black bar spans x 400-2400 and y 400-700 of the 4960 x 7016 original: probe its centre.
+            float reduced = page.Image.Width / 4960f;
+            Color bar = page.Image.GetPixel((int)(1400 * reduced), (int)(550 * reduced));
+            Color paper = page.Image.GetPixel(page.Image.Width / 2, page.Image.Height * 3 / 4);
+            Soft(bar.R < 40 && paper.R > 220, "Content survives the reduction: bar " + bar + ", paper " + paper);
+            page.Image.Dispose(); page.Original.Dispose();
+        }
+        // A document feeder: one TIFF, two pages.
+        string feeder = Path.Combine(work, "feeder.tif");
+        var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(e => e.MimeType == "image/tiff");
+        using (var first = new Bitmap(600, 800)) using (var second = new Bitmap(600, 800)) {
+            using (var paint = Graphics.FromImage(first)) paint.Clear(Color.White);
+            using (var paint = Graphics.FromImage(second)) paint.Clear(Color.LightGray);
+            var parameters = new System.Drawing.Imaging.EncoderParameters(1);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.MultiFrame);
+            first.Save(feeder, codec, parameters);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.FrameDimensionPage);
+            first.SaveAdd(second, parameters);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.Flush);
+            first.SaveAdd(parameters);
+        }
+        var feederPages = receive(feeder);
+        Soft(feederPages.Count == 2, "Two-page TIFF gives two pages: " + feederPages.Count);
+        if (feederPages.Count == 2) {
+            using (var one = new Bitmap(feederPages[0])) using (var two = new Bitmap(feederPages[1]))
+                Soft(one.GetPixel(300, 400).R > 240 && two.GetPixel(300, 400).R < 230 && two.GetPixel(300, 400).R > 180, "Pages stay in order and keep their content");
+        }
+        // JPEG, the usual answer of a camera or a compact scanner.
+        string photo = Path.Combine(work, "photo.jpg");
+        using (var picture = new Bitmap(640, 480)) {
+            using (var paint = Graphics.FromImage(picture)) paint.Clear(Color.FromArgb(255, 230, 120, 20));
+            picture.Save(photo, System.Drawing.Imaging.ImageFormat.Jpeg);
+        }
+        var photoPages = receive(photo);
+        Soft(photoPages.Count == 1 && ScanImaging.Load(photoPages[0]).Image.Width == 640, "JPEG gives one page of the same size");
+        // Something that is not an image is refused with a reason, and leaves nothing behind.
+        string junk = Path.Combine(work, "junk.bmp");
+        File.WriteAllText(junk, "not a picture");
+        string junkFolder = Path.Combine(work, "junk-pages");
+        Directory.CreateDirectory(junkFolder);
+        string reason = null;
+        try { ScanImaging.ToPngPages(junk, junkFolder); } catch (IOException ex) { reason = ex.Message; }
+        Soft(reason == "UnreadableImage" && Directory.GetFiles(junkFolder).Length == 0, "Unreadable data refused cleanly: " + reason);
+        if (softFailures.Count > 0) throw new InvalidOperationException("Scan transfer: " + String.Join(" | ", softFailures));
+        Console.WriteLine("PASS Scanner transfer: BMP at 600 dpi, two-page TIFF and JPEG become bounded PNG pages with their physical size; unreadable data refused");
+    }
+
     static async Task CheckArchive(Shell shell, string evidence, string fixtures) {
         bool ar = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar";
         Func<string, string> say = english => WorkspaceText.Get(english, ar);
@@ -4611,6 +4693,7 @@ internal static class WorkspaceSmoke
                     await CheckText(shell,args[1]);
                     await CheckAutomationArchive(shell,args[1]);
                     await CheckImageFormats(shell,args[1]);
+                    CheckScanTransfer(args[1]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

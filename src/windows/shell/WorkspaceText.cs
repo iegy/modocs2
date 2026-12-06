@@ -381,6 +381,7 @@ internal static class WorkspaceText
         { "{0} files are not JPEG or PNG and were left out.", "{0} ملفًا ليست JPEG أو PNG ولم تُضمَّن." },
         { "This image has several pages or frames. MoDocs opens single-frame images only.", "تحتوي هذه الصورة على عدة صفحات أو إطارات. يفتح MoDocs الصور أحادية الإطار فقط." },
         { "This image format is not supported. MoDocs opens JPEG, PNG, BMP, GIF, TIFF and ICO images.", "صيغة الصورة غير مدعومة. يفتح MoDocs صور JPEG وPNG وBMP وGIF وTIFF وICO." },
+        { "The scanner did not send a picture. Try again, or lower the resolution in the scanner dialog.", "لم يرسل الماسح صورة. أعد المحاولة، أو اخفض الدقة في نافذة الماسح." },
         { "Only single-frame JPEG and PNG images are supported.", "تُدعم صور JPEG وPNG أحادية الإطار فقط." },
         { "The image is larger than 24 megapixels or 100 MB.", "الصورة أكبر من 24 ميجابكسل أو 100 ميجابايت." },
         { "Not enough free memory for this image.", "لا توجد ذاكرة متاحة كافية لهذه الصورة." },
