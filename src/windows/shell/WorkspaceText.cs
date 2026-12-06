@@ -7,6 +7,13 @@ internal static class WorkspaceText
     // Source strings are stable English keys. Document names, paths and content bypass this catalog.
     static readonly Dictionary<string,string> Arabic = new Dictionary<string,string>(StringComparer.Ordinal) {
         { " (view)", " (عرض)" },
+        { "Extract text from PDFs", "استخراج النص من ملفات PDF" },
+        { "Mark where each page starts", "تمييز بداية كل صفحة" },
+        { "Each PDF becomes a UTF-8 text file in reading order. Scanned pages have no text and are reported, not copied empty.", "يتحول كل ملف PDF إلى ملف نصي بترميز UTF-8 وبترتيب القراءة. الصفحات الممسوحة ضوئيًا لا تحتوي على نص، فيُبلَّغ عنها ولا تُنسخ فارغة." },
+        { "No text found. Scanned pages are images, and MoDocs does not read text from images.", "لم يُعثر على نص. الصفحات الممسوحة ضوئيًا صور، ولا يقرأ MoDocs النص من الصور." },
+        { "The PDF's author does not allow copying its text.", "لا يسمح منشئ ملف PDF بنسخ نصه." },
+        { "PDFs with more than 5,000 pages are not processed in batches.", "لا تُعالَج ملفات PDF التي تتجاوز 5,000 صفحة ضمن الدفعات." },
+        { "The text is too long for one file.", "النص أطول من أن يُحفظ في ملف واحد." },
         { "Export…", "تصدير…" },
         { "Import…", "استيراد…" },
         { "MoDocs recipe", "وصفة MoDocs" },
@@ -56,7 +63,7 @@ internal static class WorkspaceText
         { "Cancelled. {0} finished files are in the destination; the originals were not changed.", "أُلغي التنفيذ. يوجد {0} ملفًا مكتملًا في مجلد النتائج، ولم تتغير الملفات الأصلية." },
         { "Check", "فحص" },
         { "Choose where the results go", "اختر مكان حفظ النتائج" },
-        { "Convert what? Office files can become PDF; images can become JPEG or PNG.", "تحويل ماذا؟ تتحول ملفات Office إلى PDF، والصور إلى JPEG أو PNG." },
+        { "Convert what? Office files can become PDF, PDFs can become text, and images can become JPEG or PNG.", "تحويل ماذا؟ تتحول ملفات Office إلى PDF، وملفات PDF إلى نص، والصور إلى JPEG أو PNG." },
         { "DOCX, XLSX and PPTX files become PDF. Other files pass to the next step unchanged.", "تتحول ملفات DOCX وXLSX وPPTX إلى PDF، وتنتقل بقية الملفات إلى الخطوة التالية دون تغيير." },
         { "Delete recipe", "حذف الوصفة" },
         { "Delete the recipe “{0}”? Files are not affected.", "هل تريد حذف الوصفة «{0}»؟ لن تتأثر الملفات." },

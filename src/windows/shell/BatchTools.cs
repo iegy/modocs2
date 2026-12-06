@@ -53,6 +53,10 @@ internal sealed partial class Shell
             case "SignedPdf": return L("Digitally signed PDF left unchanged.");
             case "UnreadablePdf": return L("The PDF could not be read.");
             case "PdfTooLarge": return L("PDFs larger than 200 MB are not processed in batches.");
+            case "NoTextInPdf": return L("No text found. Scanned pages are images, and MoDocs does not read text from images.");
+            case "CopyingNotAllowed": return L("The PDF's author does not allow copying its text.");
+            case "TooManyPages": return L("PDFs with more than 5,000 pages are not processed in batches.");
+            case "TextTooLarge": return L("The text is too long for one file.");
             case "NothingToDo": return L("Choose at least one option.");
             case "ConversionRunsInShell": return L("Preview again before running.");
             case "LocalImageRequired": case "RedirectedImage": case "UnsupportedImagePath": return L("Only images on a local drive are supported.");
@@ -158,9 +162,9 @@ internal sealed partial class Shell
             row(caption(L("Only files matching")), include, caption(L("Skip files matching")), exclude);
             row(null, recursive, null, null);
 
-            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images", "documents", "pdfs" },
+            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images", "documents", "pdfs", "texts" },
                 new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files"), L("Convert images"),
-                    L("Office files to PDF"), L("Clean or compress PDFs") }, L("Operation"));
+                    L("Office files to PDF"), L("Clean or compress PDFs"), L("Extract text from PDFs") }, L("Operation"));
             var sort = BatchChoice("batchSort", new[] { "name", "date", "size", "type" },
                 new[] { L("Name"), L("Date modified"), L("Size"), L("Type") }, L("Order"));
             var descending = new CheckBox { Name = "batchDescending", Text = L("Descending"), AutoSize = true };
@@ -232,6 +236,13 @@ internal sealed partial class Shell
             row(null, pdfNote, null, null);
             pdfRows.AddRange(new Control[] { pdfMetadata, pdfAttachments, pdfScripts, pdfCompress, pdfNote });
 
+            var pageMarks = new CheckBox { Name = "batchPageMarks", Text = L("Mark where each page starts"), AutoSize = true };
+            var textNote = new Label { Text = L("Each PDF becomes a UTF-8 text file in reading order. Scanned pages have no text and are reported, not copied empty."),
+                AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 6, 3, 3) };
+            row(null, pageMarks, null, null);
+            row(null, textNote, null, null);
+            var textRows = new Control[] { pageMarks, textNote };
+
             var copy = new RadioButton { Name = "batchCopy", Text = L("Copy results to another folder"), AutoSize = true, Checked = true };
             var inPlace = new RadioButton { Name = "batchInPlace", Text = L("Rename or move the original files"), AutoSize = true };
             var destination = field("batchDestination", L("Destination folder"));
@@ -286,8 +297,9 @@ internal sealed partial class Shell
 
             Action refresh = delegate {
                 string kind = BatchKey(operation);
-                bool converting = kind == "images" || kind == "documents" || kind == "pdfs";
+                bool converting = kind == "images" || kind == "documents" || kind == "pdfs" || kind == "texts";
                 foreach (var control in pdfRows) control.Visible = kind == "pdfs";
+                foreach (var control in textRows) control.Visible = kind == "texts";
                 foreach (var control in renameRows) control.Visible = kind == "rename" || converting;
                 foreach (var control in imageRows) control.Visible = kind == "images";
                 if (converting && !copy.Checked) copy.Checked = true;
@@ -335,6 +347,7 @@ internal sealed partial class Shell
                     { "collision", BatchKey(collision) }, { "by", BatchKey(by) }, { "labels", labels }, { "output", BatchKey(format) },
                     { "pdf", new Dictionary<string, object> { { "metadata", pdfMetadata.Checked }, { "attachments", pdfAttachments.Checked },
                         { "javascript", pdfScripts.Checked }, { "compress", pdfCompress.Checked } } },
+                    { "text", new Dictionary<string, object> { { "page_marks", pageMarks.Checked } } },
                     { "rules", new Dictionary<string, object> {
                         { "template", template.Text }, { "prefix", prefix.Text }, { "suffix", suffix.Text },
                         { "find", find.Text }, { "replace", replace.Text }, { "case", BatchKey(letterCase) },
@@ -443,7 +456,7 @@ internal sealed partial class Shell
                         (blocked ? " " + L("A name is already used, so the plan stops before running.") : "") +
                         (reply.ContainsKey("unsupported") && Convert.ToInt32(reply["unsupported"]) > 0 ?
                             " " + String.Format(planKind == "documents" ? L("{0} files are not DOCX, XLSX or PPTX and were left out.") :
-                                planKind == "pdfs" ? L("{0} files are not PDFs and were left out.") :
+                                planKind == "pdfs" || planKind == "texts" ? L("{0} files are not PDFs and were left out.") :
                                 L("{0} files are not JPEG or PNG and were left out."), reply["unsupported"]) : "");
                 } catch (Exception ex) { fail(ex); planId = null; }
                 refresh();

@@ -407,6 +407,23 @@ def pdf_plan(entries, root, rules, options=None, destination=None, collision="su
     return plan
 
 
+TEXT_PAGES = 5000  # pages read for one text copy
+TEXT_CHARS = 20 * 1024 * 1024  # characters written for one text copy
+
+
+def text_options(options):
+    return {"page_marks": bool((options or {}).get("page_marks"))}
+
+
+def text_plan(entries, root, rules, options=None, destination=None, collision="suffix"):
+    """Plain-text copies of PDFs (UTF-8, Windows line ends), read in logical
+    order so Arabic lines come out as typed. Scanned PDFs without a text layer
+    are refused rather than published empty: there is no OCR."""
+    plan = _convert_plan("texts", entries, root, rules, destination, collision, {".pdf"}, lambda entry: ".txt")
+    plan["extract"] = text_options(options)
+    return plan
+
+
 def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
     """JPEG and PNG copies, decoded and encoded by the shell."""
     if output not in IMAGE_OUTPUT:
@@ -775,6 +792,10 @@ class Runner:
                     journal.write(i=index, part=part)
                     if item.get("action") == "clean":
                         self._clean_one(item["source"], part, item["options"])
+                    elif item.get("action") == "text":
+                        self._text_one(item["source"], part, item["options"])
+                    elif self.plan.get("extract") is not None:
+                        self._text_one(item["source"], part, self.plan["extract"])
                     elif self.plan.get("transform"):
                         self._clean_one(item["source"], part, self.plan["transform"])
                     else:
@@ -835,6 +856,61 @@ class Runner:
             writer.write(result)
             writer.flush()
             os.fsync(writer.fileno())
+        os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    def _text_one(self, source, part, options):
+        import pypdfium2 as pdfium  # loads only for text runs
+        import pdf_view
+        info = os.stat(source)
+        if info.st_size > PDF_LIMIT:
+            raise ItemRefused("PdfTooLarge")
+        try:
+            document = pdfium.PdfDocument(source)
+        except pdfium.PdfiumError as error:
+            raise ItemRefused("PasswordProtected" if "password" in str(error).casefold() else "UnreadablePdf") from None
+        found = written = 0
+        try:
+            permissions = pdfium.raw.FPDF_GetDocPermissions(document.raw)
+            if not permissions & 0x10:
+                raise ItemRefused("CopyingNotAllowed")  # the author forbade text extraction
+            if len(document) > TEXT_PAGES:
+                raise ItemRefused("TooManyPages")
+            with open(part, "x", encoding="utf-8-sig", newline="\r\n") as writer:
+                for index in range(len(document)):
+                    self._step()
+                    page = document[index]
+                    try:
+                        try:
+                            text = pdf_view.read_text(page)
+                        except ValueError:  # a very long page keeps PDFium's order
+                            handle = page.get_textpage()
+                            try:
+                                text = handle.get_text_range()
+                            finally:
+                                handle.close()
+                    finally:
+                        page.close()
+                    text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
+                    found += bool(text)
+                    chunk = ("" if index == 0 else "\n\n") + \
+                        (f"--- {index + 1} ---\n" if options.get("page_marks") else "") + text
+                    written += len(chunk)
+                    if written > TEXT_CHARS:
+                        raise ItemRefused("TextTooLarge")
+                    writer.write(chunk)
+                writer.write("\n")
+                writer.flush()
+                os.fsync(writer.fileno())
+        except ItemRefused:
+            raise
+        except OSError:
+            raise
+        except Exception:  # noqa: BLE001 - a damaged page fails this file only
+            raise ItemRefused("UnreadablePdf") from None
+        finally:
+            document.close()
+        if not found:
+            raise ItemRefused("NoTextInPdf")
         os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     @staticmethod

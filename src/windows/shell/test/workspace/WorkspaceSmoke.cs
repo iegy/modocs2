@@ -1372,9 +1372,35 @@ internal static class WorkspaceSmoke
             System.Text.Encoding.ASCII.GetString(clean).IndexOf("Private Person", StringComparison.Ordinal) < 0 &&
             System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(papers, "signed off.pdf"))).Contains("Private Person") &&
             Directory.GetFiles(cleaned).Length == 1, "Author removed from the copy only");
+
+        // Text copies of PDFs: Arabic in reading order; a page without text is reported.
+        string readings = Path.Combine(evidence, "batch-readings"), texts = Path.Combine(evidence, "batch-texts");
+        Directory.CreateDirectory(readings);
+        string bilingual = Path.GetFullPath(Path.Combine(fixtures, "..", "pdf", "bilingual.pdf"));
+        File.Copy(bilingual, Path.Combine(readings, "مرحبا.pdf"));
+        File.WriteAllBytes(Path.Combine(readings, "scan.pdf"), MinimalPdf("Scanner"));
+        ((ComboBox)named("batchOperation")).SelectedIndex = 6;
+        Require(named("batchPageMarks").Visible && !named("batchPdfMetadata").Visible && !named("batchInPlace").Enabled, "Text extraction options");
+        ((CheckBox)named("batchPageMarks")).Checked = true;
+        named("batchSource").Text = readings;
+        named("batchDestination").Text = texts;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview text copies: " + summary.Text);
+        Require(preview.VirtualListSize == 2, "Two PDFs planned: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(texts), "Extraction started");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 1, 1) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 1, 1), "Extraction result: " + summary.Text);
+        Require(Directory.GetFiles(texts).Select(Path.GetFileName).SequenceEqual(new[] { "مرحبا.txt" }), "Only the PDF with text became a text file");
+        byte[] extracted = File.ReadAllBytes(Path.Combine(texts, "مرحبا.txt"));
+        Require(extracted.Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF }) &&
+            System.Text.Encoding.UTF8.GetString(extracted, 3, extracted.Length - 3) == "--- 1 ---\r\nMoDocs PDF\r\nمرحبا بالعالم\r\n",
+            "Logical bilingual text with a page mark: " + System.Text.Encoding.UTF8.GetString(extracted));
+        Require(File.ReadAllBytes(Path.Combine(readings, "مرحبا.pdf")).SequenceEqual(File.ReadAllBytes(bilingual)), "PDF original unchanged");
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order");
     }
 
     // R13 Mo Automation: the rule-based assistant builds steps from an Arabic
@@ -1531,9 +1557,9 @@ internal static class WorkspaceSmoke
         clock.Stop();
         var made = Directory.Exists(output) ? Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray() : new string[0];
         string report = String.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}}}",
+            "{{\"documents\": 100, \"steps\": 3, \"seconds\": {0:F1}, \"per_document\": {1:F2}, \"published\": {2}, \"failed\": {3}, \"shell_peak_working_set_mb\": {4:F0}",
             clock.Elapsed.TotalSeconds, clock.Elapsed.TotalSeconds / 100, made.Length, result["failed"],
-            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0);
+            System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0) + "}";  // a closing brace after a format spec is misread
         File.WriteAllText(Path.Combine(evidence, "automation-scale.json"), report);
         Console.WriteLine("Automation scale: " + report);
         Require((string)result["state"] == "done" && Convert.ToInt32(result["failed"]) == 0 && made.Length == 100,
@@ -2130,7 +2156,8 @@ internal static class WorkspaceSmoke
         Require(sourceXml.Descendants(office+"annotation").Any(item=>item.Value.Contains(comment)),"ODF preserves the Arabic comment");
         var paragraphs=WriterParagraphs(sourceXml,text,office);
         Require(paragraphs.Contains("Mo Writer 2026") && paragraphs.Contains("مُستند عربي مع التشكيل"),
-            "Independent ODF inspection preserves both logical paragraphs and Arabic marks");
+            "Independent ODF inspection preserves both logical paragraphs and Arabic marks: " +
+            String.Join(" | ",paragraphs.Select(p=>p+" ["+String.Join(" ",p.Select(ch=>((int)ch).ToString("X4")))+"]")));
         byte[] before=File.ReadAllBytes(source);
         await CloseTemplate(shell,tab,"Close new ODT");
 
@@ -2249,7 +2276,8 @@ internal static class WorkspaceSmoke
         using(var reader=new RichTextBox()) {
             reader.LoadFile(copy,RichTextBoxStreamType.RichText);
             Require(reader.Text.Contains("Mo Writer RTF") && reader.Text.Contains("مُستند عربي") && reader.Text.Contains(second),
-                "Windows RichEdit independently reads the bilingual edited RTF");
+                "Windows RichEdit independently reads the bilingual edited RTF: " +
+                String.Join(" ",reader.Text.Select(ch=>((int)ch).ToString("X4"))));
         }
         Require(original.SequenceEqual(File.ReadAllBytes(source)),"RTF edit preserves the original bytes");
         await CloseTemplate(shell,tab,"Close edited RTF");
