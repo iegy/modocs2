@@ -8,6 +8,35 @@ internal static class WorkspaceText
     static readonly Dictionary<string,string> Arabic = new Dictionary<string,string>(StringComparer.Ordinal) {
         { " (view)", " (عرض)" },
         { "Mo Scan…", "Mo Scan…" },
+        { "Check structure", "التحقق من البنية" },
+        { "Encoding", "الترميز" },
+        { "Format document", "تنسيق المستند" },
+        { "Go to line (1–{0})", "الانتقال إلى السطر (1–{0})" },
+        { "Go to line…", "الانتقال إلى سطر…" },
+        { "Line endings", "نهايات الأسطر" },
+        { "Line {0}, column {1}", "السطر {0}، العمود {1}" },
+        { "Not found", "غير موجود" },
+        { "Reopen as", "إعادة الفتح بترميز" },
+        { "Replace", "استبدال" },
+        { "Replaced {0}.", "استُبدل {0}." },
+        { "Save with", "الحفظ بترميز" },
+        { "Structure is valid.", "البنية سليمة." },
+        { "Structure problem:", "مشكلة في البنية:" },
+        { "large file, no colors", "ملف كبير بلا تلوين" },
+        { "mixed line endings", "نهايات أسطر مختلطة" },
+        { "Some characters cannot be stored in that encoding. Keep UTF-8 for this text.", "بعض الأحرف لا يمكن حفظها بهذا الترميز. استخدم UTF-8 لهذا النص." },
+        { "This file is not text MoDocs can read.", "هذا الملف ليس نصًا يستطيع MoDocs قراءته." },
+        { "This text file is larger than 32 MB.", "حجم هذا الملف النصي أكبر من 32 ميجابايت." },
+        { "Find previous", "البحث عن السابق" },
+        { "Replace all", "استبدال الكل" },
+        { "Wrap lines", "التفاف الأسطر" },
+        { "Right to left", "من اليمين إلى اليسار" },
+        { "Windows (CRLF)", "ويندوز (CRLF)" },
+        { "Unix and macOS (LF)", "يونكس وماك (LF)" },
+        { "Classic Mac (CR)", "ماك القديم (CR)" },
+        { "Reading the file again discards unsaved edits. Continue?", "إعادة قراءة الملف تتجاهل التعديلات غير المحفوظة. هل تريد المتابعة؟" },
+        { "This file cannot be read with that encoding.", "لا يمكن قراءة هذا الملف بهذا الترميز." },
+        { "Save the edited text before closing?", "هل تريد حفظ النص المعدل قبل الإغلاق؟" },
         { "Mo Archive…", "Mo Archive…" },
         { "Mo Archive", "Mo Archive" },
         { "The archive component is missing. Reinstall MoDocs.", "مكوّن الأرشيف مفقود. أعد تثبيت MoDocs." },
@@ -907,6 +936,18 @@ internal static class WorkspaceText
     {
         string translation;
         return arabic && Arabic.TryGetValue(english,out translation) ? translation : english;
+    }
+
+    // Arabic-Indic and Persian digits typed into number fields.
+    internal static string WesternDigits(string value)
+    {
+        var digits=new System.Text.StringBuilder(value.Length);
+        foreach(char c in value) {
+            if(c>='\u0660' && c<='\u0669') digits.Append((char)('0'+c-'\u0660'));
+            else if(c>='\u06F0' && c<='\u06F9') digits.Append((char)('0'+c-'\u06F0'));
+            else digits.Append(c);
+        }
+        return digits.ToString().Trim();
     }
 
     internal static ToolStripItem AddCommand(ToolStrip toolbar,string english)

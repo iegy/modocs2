@@ -29,6 +29,7 @@ internal sealed class DocumentTab : Panel
     internal System.Diagnostics.Process PrintProcess;
     public PdfViewer PdfView;
     public ImageViewer ImageView;
+    public TextView TextView;
     public bool ReadOnly, Dirty, Opening, CancelOpen, HasSaveTarget, TrackingChanges;
     TaskCompletionSource<bool> operation;
     public Task WhenIdle { get { return operation == null ? Task.FromResult(true) : operation.Task; } }
@@ -273,6 +274,7 @@ internal sealed partial class Shell : Form
             buttons["preview"].Enabled = false;
         }
         if (tab != null && tab.ImageView != null) buttons["save"].Enabled = !tab.Busy;
+        if (tab != null && tab.TextView != null) buttons["save"].Enabled = !tab.Busy && !tab.ReadOnly;
         if (tab != null && tab.PdfView != null) buttons["save"].Enabled = !tab.Busy;
         buttons["saveAs"].Enabled = buttons["copy"].Enabled = buttons["save"].Enabled;
         buttons["export"].Enabled = buttons["save"].Enabled && tab.Editor != null && !homeSelected;
@@ -308,8 +310,8 @@ internal sealed partial class Shell : Form
         else if (ext == ".ots") ext = ".ods";
         else if (ext == ".potx") ext = ".pptx";
         else if (ext == ".otp") ext = ".odp";
-        if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) &&
-            !new[] { ".txt", ".pdf", ".png", ".jpg", ".jpeg" }.Contains(ext))
+        if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) && !TextFiles.IsText(ext) &&
+            !new[] { ".pdf", ".png", ".jpg", ".jpeg" }.Contains(ext))
         { message.Text = L("Unsupported file type."); return false; }
         if (lowMemory) {
             var memory = OperationJournal.ReadMemory();
@@ -346,6 +348,30 @@ internal sealed partial class Shell : Form
                 surface.Controls.Add(tab.PdfView);
                 tab.Child = tab.PdfView.Handle;
                 tab.Opening = false; tab.Busy = false; Remember(path); RefreshUI();
+                return true;
+            }
+            if (TextFiles.IsText(ext)) {
+                var content = path == null ? new TextContent { Text = "", EncodingKey = "utf-8", Newline = "\r\n" } :
+                    await Task.Run(() => TextFiles.Load(path));
+                if (tab.CancelOpen) throw new OperationCanceledException();
+                loading.Dispose();
+                tab.TextView = new TextView(content, ext, arabic, tab, this, RefreshUI);
+                var opened = tab.TextView;
+                opened.Quiet(delegate {
+                    opened.Editor.ReadOnly = tab.ReadOnly;
+                    opened.Mark("before colors");
+                    Colorize(opened);
+                    opened.Mark("colored");
+                    surface.Controls.Add(opened);
+                });
+                tab.TextView.Mark("attached");
+                tab.Child = tab.TextView.Handle;
+                tab.Opening = false; tab.Busy = false;
+                if (path != null) Remember(path);
+                RefreshUI();
+                tab.TextView.Ready();
+                tab.TextView.Recolor();
+                tab.TextView.Editor.Focus();
                 return true;
             }
             if (image) {
@@ -399,13 +425,14 @@ internal sealed partial class Shell : Form
 
     static void Fit(DocumentTab tab)
     {
-        if (tab.ImageView == null && tab.PdfView == null && tab.Child != IntPtr.Zero)
+        if (tab.ImageView == null && tab.PdfView == null && tab.TextView == null && tab.Child != IntPtr.Zero)
             SetWindowPos(tab.Child, IntPtr.Zero, 0, 0, tab.Surface.ClientSize.Width,
                          tab.Surface.ClientSize.Height, 0x4000 | 0x0010 | 0x0004);
     }
 
     internal async Task FocusTab(DocumentTab tab)
     {
+        if (tab != null && tab.TextView != null && !tab.Busy && Current == tab && !closing && !homeSelected) { tab.TextView.Editor.Focus(); return; }
         if (tab == null || tab.Editor == null || tab.ImageView != null || tab.PdfView != null || tab.Busy || tab.Child == IntPtr.Zero || Current != tab || closing || homeSelected) return;
         try { await tab.Editor.Call(new { cmd = "focus", tab = tab.Id }); }
         catch (Exception ex) { Error(ex); }
@@ -424,7 +451,8 @@ internal sealed partial class Shell : Form
         RefreshUI();
         try
         {
-            await tab.Editor.Call(new { cmd = mode, tab = tab.Id, path = destination });
+            if (tab.TextView != null) await tab.TextView.Save(destination, mode);
+            else await tab.Editor.Call(new { cmd = mode, tab = tab.Id, path = destination });
             if (mode == "save_copy") return true;
             tab.HasSaveTarget = true;
             tab.Title = Path.GetFileName(destination);
@@ -485,6 +513,18 @@ internal sealed partial class Shell : Form
                 if (choice != DialogResult.No && (choice != DialogResult.Yes || !await tab.PdfView.SavePdf("saveAs"))) return false;
             }
             tab.Busy = true; await tab.PdfView.Stop(); RemoveTab(tab); return true;
+        }
+        if (tab.TextView != null) {
+            if (tab.TextView.Dirty && !tab.ReadOnly) {
+                var choice = WorkspacePrompt("SaveCopyBeforeClosing",tab.Title,"Save the edited text before closing?",
+                    tab.HasSaveTarget ? "Save" : "Save as…","Discard changes");
+                if (choice == DialogResult.Cancel) return false;
+                if (choice == DialogResult.Yes) {
+                    string target = tab.HasSaveTarget ? tab.FilePath : ChooseDestination(tab);
+                    if (target == null || !await SaveDocument(tab, target, tab.HasSaveTarget ? "update" : "save")) return false;
+                }
+            }
+            ClearRecovery(tab); RemoveTab(tab); return true;
         }
         if (tab.ImageView != null) {
             if (tab.ImageView.Dirty) {
@@ -576,6 +616,16 @@ internal sealed partial class Shell : Form
             message.Text = L("Printing timed out. Check the printer and try again.");
         else if (LastError == "PrinterUnavailable")
             message.Text = L("No printer is available. Check Windows printer settings.");
+        else if (LastError == "TextTooLarge")
+            message.Text = L("This text file is larger than 32 MB.");
+        else if (LastError == "BinaryText" || LastError == "TextEncodingMismatch")
+            message.Text = L("This file is not text MoDocs can read.");
+        else if (LastError == "TextEncodingLoss")
+            message.Text = L("Some characters cannot be stored in that encoding. Keep UTF-8 for this text.");
+        else if (LastError == "DestinationChanged" || LastError == "UnsafeDestination")
+            message.Text = L("The destination exists or changed. Choose a new filename.");
+        else if (LastError == "ChangedRetained")
+            message.Text = L("Another writer changed the destination. Its version is in the adjacent previous-version backup. Save As to continue.");
         else if (LastError == "ImageMemoryPressure")
             message.Text = L("Close another document or free memory before opening this image.");
         else message.Text = L("Operation failed. Open About MoDocs to export diagnostics.");
@@ -591,7 +641,7 @@ internal sealed partial class Shell : Form
     async Task<bool> ExportDocumentCore(DocumentTab tab, string path,bool delimited)
     {
         if (tab != null) await tab.Checkpoint;
-        if (tab == null || tab.ReadOnly || tab.Busy) return false;
+        if (tab == null || tab.ReadOnly || tab.Busy || tab.Editor == null) return false;
         tab.Busy = true;
         tab.Surface.Enabled = false;
         RefreshUI();

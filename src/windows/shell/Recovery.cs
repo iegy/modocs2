@@ -50,13 +50,18 @@ internal sealed partial class Shell
         recovering = true;
         try {
             foreach (var tab in tabs.Pages.ToArray()) {
-                if (closing || tab.IsDisposed || !tab.Dirty || tab.Busy || (tab.ImageView == null && (tab.Editor == null || tab.Editor.IsDisconnected))) continue;
+                if (closing || tab.IsDisposed || !tab.Dirty || tab.Busy || (tab.ImageView == null && tab.TextView == null && (tab.Editor == null || tab.Editor.IsDisconnected))) continue;
                 var settled = new TaskCompletionSource<bool>();
                 tab.Checkpoint = settled.Task;
                 tab.Busy = true;
                 try {
                     string target = RecoveryPath(tab);
-                    if (tab.ImageView != null) {
+                    if (tab.TextView != null) {
+                        if (tab.TextView.Revision == tab.RecoveryGeneration) continue;
+                        byte[] plain = tab.TextView.RecoveryBytes();
+                        await Task.Run(delegate { StoreRecovery(target, plain); });
+                        tab.RecoveryGeneration = tab.TextView.Revision;
+                    } else if (tab.ImageView != null) {
                         if (tab.ImageView.Revision == tab.RecoveryGeneration) continue;
                         using (var bitmap = tab.ImageView.CloneImage()) await Task.Run(delegate {
                             using (var content = new MemoryStream()) {
@@ -90,7 +95,7 @@ internal sealed partial class Shell
             if (source.ShowDialog(this) != DialogResult.OK) return;
             string ext = Path.GetExtension(Path.GetFileNameWithoutExtension(source.FileName));
             if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) &&
-                !new[] { ".txt", ".png" }.Contains(ext)) return;
+                !TextFiles.IsText(ext) && ext != ".png") return;
             using (var output = new SaveFileDialog { Title = L("Restore to a new file"), Filter = "*" + ext + "|*" + ext, DefaultExt = ext.Substring(1) }) {
                 if (output.ShowDialog(this) != DialogResult.OK) return;
                 string selected = source.FileName, dest = output.FileName;

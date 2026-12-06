@@ -96,6 +96,59 @@ class OfficeQueueTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.state, "failed")
         self.assertEqual(list(self.dir.iterdir()), [])
 
+    async def test_engine_crash_is_retried_once_with_a_clean_stage(self):
+        class Crashing:
+            def __init__(self, crashes, error):
+                self.calls, self.crashes, self.error, self.closed = 0, crashes, error, False
+
+            async def export(self, snapshot, stage):
+                self.calls += 1
+                if self.calls <= self.crashes:
+                    stage.write_bytes(b"partial")
+                    raise self.error
+                assert not stage.exists()
+                stage.write_bytes(b"%PDF-test")
+
+            async def close(self):
+                self.closed = True
+
+        for error in (RuntimeError("Office export failed"), BrokenPipeError()):
+            adapter = Crashing(1, error)
+            queue = OfficeQueue(adapter, capacity=1)
+            self.addAsyncCleanup(queue.close)
+            target = self.dir / (type(error).__name__ + ".pdf")
+            job = queue.export_pdf(self.source, target)
+            self.assertEqual(await job.result(), target)
+            self.assertEqual((adapter.calls, job.state), (2, "completed"))
+            self.assertEqual(target.read_bytes(), b"%PDF-test")
+
+        adapter = Crashing(5, RuntimeError("Office export failed"))
+        queue = OfficeQueue(adapter, capacity=1)
+        self.addAsyncCleanup(queue.close)
+        job = queue.export_pdf(self.source, self.dir / "again.pdf")
+        with self.assertRaises(RuntimeError):
+            await job.result()
+        self.assertEqual((adapter.calls, job.state), (2, "failed"))
+        self.assertFalse((self.dir / "again.pdf").exists())
+
+    async def test_timeout_is_not_retried(self):
+        class Counting:
+            calls = 0
+
+            async def export(self, snapshot, stage):
+                Counting.calls += 1
+                await asyncio.sleep(5)
+
+            async def close(self):
+                pass
+
+        queue = OfficeQueue(Counting(), timeout=0.05)
+        self.addAsyncCleanup(queue.close)
+        job = queue.export_pdf(self.source, self.dir / "slow.pdf")
+        with self.assertRaises(TimeoutError):
+            await job.result()
+        self.assertEqual(Counting.calls, 1)
+
     async def test_external_relationship_rejected_before_worker(self):
         source = self.dir / "external.docx"
         with ZipFile(source, "w") as package:

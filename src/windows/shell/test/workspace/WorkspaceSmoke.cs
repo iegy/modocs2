@@ -151,6 +151,7 @@ internal static class WorkspaceSmoke
         var clock = Stopwatch.StartNew();
         while (!condition() && clock.ElapsedMilliseconds < milliseconds) await Task.Delay(40);
         Require(condition(), stage);
+        Console.WriteLine("ok {0} ({1} ms)", stage.Length > 90 ? stage.Substring(0, 90) : stage, clock.ElapsedMilliseconds);
     }
 
     static ToolStripItem Item(Shell shell, string label)
@@ -1676,6 +1677,119 @@ internal static class WorkspaceSmoke
     // grows by one file, renames and removes an entry, opens an entry view-only
     // in a tab, refuses a wrong password, tests and extracts; a RAR5 archive is
     // browsed read-only and extracted; a hostile ZIP writes only its safe files.
+    static readonly List<string> softFailures = new List<string>();
+    static string Esc(string value) {
+        return String.Concat((value ?? "<null>").Select(c => c < 32 || c > 126 ? "\\u" + ((int)c).ToString("x4") : c.ToString()));
+    }
+    // CheckText reports every failure at once: one CI cycle is expensive.
+    static void Soft(bool condition, string reason) {
+        if (!condition) { softFailures.Add(reason); Console.WriteLine("SOFT FAIL " + reason); }
+    }
+
+    static async Task CheckText(Shell shell, string evidence) {
+        softFailures.Clear();
+        string work = Path.Combine(evidence, "text-work");
+        Directory.CreateDirectory(work);
+        var utf8 = new System.Text.UTF8Encoding(false);
+
+        // Arabic UTF-8 opens right to left with lines and wrap.
+        string arabic = Path.Combine(work, "ملاحظات.txt");
+        File.WriteAllText(arabic, "السطر الأول\r\nالسطر الثاني\r\nthird line\r\n", utf8);
+        Soft(await shell.OpenDocument(arabic), "Open Arabic text " + shell.LastError);
+        var tab = shell.Current;
+        var view = tab.TextView;
+        Soft(view != null && view.EncodingKey == "utf-8" && view.Editor.RightToLeft == RightToLeft.Yes && view.Editor.WordWrap,
+            "Arabic text opens as UTF-8, right to left, wrapped");
+        Soft(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n" && view.Editor.Lines.Length >= 3,
+            "Text normalized for editing: " + Esc(view.Editor.Text) + " lines=" + view.Editor.Lines.Length);
+        Soft(!tab.Dirty && !view.Dirty, "Opening a file does not mark it edited: tab=" + tab.Dirty + " view=" + view.Dirty + " revision=" + view.Revision + " modified=" + view.Editor.Modified + " trace=" + TextView.TraceText());
+        view.GoTo(3);
+        Soft(view.Editor.GetLineFromCharIndex(view.Editor.SelectionStart) == 2, "Go to line");
+
+        // Undo returns typing only: recoloring stays out of the history.
+        view.Editor.Select(view.Editor.TextLength, 0);
+        view.Editor.SelectedText = "إضافة";
+        Soft(tab.Dirty, "Typing marks the tab edited: revision=" + view.Revision + " len=" + view.Editor.TextLength);
+        await Task.Delay(900);
+        view.Editor.Undo();
+        Soft(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n", "One undo removes the typed text: " + Esc(view.Editor.Text));
+
+        // Find and replace.
+        view.FindBox.Text = "السطر";
+        Soft(view.Find(false) && view.Editor.SelectedText == "السطر", "Find Arabic word");
+        view.ReplaceBox.Text = "سطر";
+        Soft(view.ReplaceAll() == 2 && view.Editor.Text.StartsWith("سطر الأول", StringComparison.Ordinal), "Replace all: " + Esc(view.Editor.Text));
+
+        // Recovery snapshot keeps every character, encrypted for this user.
+        await shell.CheckpointEdits();
+        string recovery = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MoDocs", "Recovery", tab.RecoveryId + ".txt.recovery");
+        Soft(File.Exists(recovery), "Text recovery snapshot written");
+        string restored = System.Text.Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(recovery), null, DataProtectionScope.CurrentUser));
+        Soft(restored.Contains("سطر الثاني") && restored.Contains("\r\n"), "Recovery holds the latest text and line endings: " + Esc(restored));
+
+        // Saving the original is never in place: Save asks for a new name.
+        string saved = Path.Combine(work, "ملاحظات-محفوظة.txt");
+        Soft(await shell.SaveDocument(tab, saved) && !tab.Dirty, "Save edited text as a new file");
+        Soft(File.ReadAllText(arabic, utf8).StartsWith("السطر الأول", StringComparison.Ordinal), "Original text untouched");
+        Soft(File.ReadAllBytes(saved).SequenceEqual(utf8.GetBytes(view.Editor.Text.Replace("\n", "\r\n"))), "Saved bytes keep UTF-8 and CRLF: " + Esc(utf8.GetString(File.ReadAllBytes(saved))) + " vs " + Esc(view.Editor.Text));
+        Soft(await shell.CloseDocument(tab), "Close saved text");
+        Soft(!File.Exists(recovery), "Recovery cleared after a clean close");
+
+        // Windows-1256 is detected and kept on save.
+        var legacy = System.Text.Encoding.GetEncoding(1256);
+        string old = Path.Combine(work, "قديم.txt");
+        File.WriteAllBytes(old, legacy.GetBytes("مرحبا بالعالم العربي\nسطر ثان\n"));
+        Soft(await shell.OpenDocument(old), "Open Windows-1256 text");
+        tab = shell.Current; view = tab.TextView;
+        Soft(view.EncodingKey == "windows-1256" && view.Editor.Text.StartsWith("مرحبا", StringComparison.Ordinal) && view.Newline == "\n",
+            "Arabic Windows code page and LF detected: " + view.EncodingKey + " " + Esc(view.Editor.Text) + " nl=" + Esc(view.Newline));
+        view.Editor.Select(view.Editor.TextLength, 0);
+        view.Editor.SelectedText = "خاتمة";
+        string legacyCopy = Path.Combine(work, "قديم-نسخة.txt");
+        Soft(await shell.SaveDocument(tab, legacyCopy), "Save Windows-1256 text");
+        Soft(legacy.GetString(File.ReadAllBytes(legacyCopy)) == "مرحبا بالعالم العربي\nسطر ثان\nخاتمة", "Encoding and line endings kept: " + Esc(legacy.GetString(File.ReadAllBytes(legacyCopy))));
+        view.Editor.SelectedText = " 😀";
+        Soft(!await shell.SaveDocument(tab, legacyCopy, "update") && shell.LastError == "TextEncodingLoss",
+            "Characters the encoding cannot hold are refused, not replaced");
+        tab.TextView.Editor.Undo();
+        Soft(await shell.SaveDocument(tab, legacyCopy, "update"), "Update after removing the unsupported character");
+        Soft(await shell.CloseDocument(tab), "Close Windows-1256 text");
+
+        // JSON: colors, structure check and formatting.
+        string json = Path.Combine(work, "data.json");
+        File.WriteAllText(json, "{\"name\":\"مو\",\"count\":3,\"ok\":true}", utf8);
+        Soft(await shell.OpenDocument(json), "Open JSON");
+        tab = shell.Current; view = tab.TextView;
+        Soft(view.Format == "JSON" && view.LiveColors, "JSON view with live colors");
+        Soft(view.ColorAt(2) == view.ExpectedColor(TextFiles.Kind.Key) && view.ColorAt(9) == view.ExpectedColor(TextFiles.Kind.String) &&
+            view.ColorAt(21) == view.ExpectedColor(TextFiles.Kind.Number), "JSON keys, strings and numbers colored: " + view.ColorAt(2) + " " + view.ColorAt(9) + " " + view.ColorAt(21));
+        Soft(view.CheckStructure(false) == null && view.FormatDocument() && view.Editor.Lines.Length == 5, "JSON checked and formatted: " + view.Editor.Lines.Length);
+        view.Editor.Undo();
+        Soft(view.Editor.Text == "{\"name\":\"مو\",\"count\":3,\"ok\":true}", "Formatting undoes in one step: " + Esc(view.Editor.Text));
+        view.Editor.Select(view.Editor.TextLength, 0);
+        view.Editor.SelectedText = ",";
+        Soft(view.CheckStructure(false) != null && !view.FormatDocument(), "Malformed JSON reported, not formatted");
+        await Task.Delay(900);
+        Soft(view.ColorAt(2) == view.ExpectedColor(TextFiles.Kind.Key), "Colors survive editing");
+        view.Editor.Undo();
+        Soft(view.CheckStructure(false) == null, "Undo restores valid JSON");
+        Soft(await shell.SaveDocument(tab, Path.Combine(work, "data-copy.json")) && await shell.CloseDocument(tab), "Save and close JSON");
+
+        // XML with a DTD is refused by the checker; binary data never opens as text.
+        string xml = Path.Combine(work, "entity.xml");
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>", utf8);
+        Soft(await shell.OpenDocument(xml), "Open XML");
+        Soft(shell.Current.TextView.CheckStructure(false) != null, "DTD processing prohibited");
+        Soft(await shell.CloseDocument(shell.Current), "Close XML");
+        string binary = Path.Combine(work, "binary.txt");
+        File.WriteAllBytes(binary, new byte[] { 0x4D, 0x5A, 0x00, 0x00, 0x03, 0x00, 0xFF, 0xFF, 0x00, 0x00 });
+        Soft(!await shell.OpenDocument(binary) && shell.LastError == "BinaryText", "Binary data refused");
+        if (softFailures.Count > 0) lock (TextView.Trace) foreach (string line in TextView.Trace) Console.WriteLine("TRACE " + line);
+        if (softFailures.Count > 0) throw new InvalidOperationException("Mo Text: " + String.Join(" | ", softFailures));
+        Console.WriteLine("PASS Mo Text encodings, editing, colors, find, structure, recovery and saving");
+    }
+
     static async Task CheckArchive(Shell shell, string evidence, string fixtures) {
         bool ar = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar";
         Func<string, string> say = english => WorkspaceText.Get(english, ar);
@@ -2117,7 +2231,18 @@ internal static class WorkspaceSmoke
             var tab = shell.Current;
             string dest = Path.Combine(evidence, "created" + format[1]);
             Require(tab.Extension == format[1] && await shell.SaveDocument(tab,dest), "Save correct new format");
+            if (format[0] == "blank") {
+                var acl = Directory.GetAccessControl(tab.Editor.Session);
+                var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+                using (var identity = WindowsIdentity.GetCurrent()) {
+                    Require(acl.AreAccessRulesProtected && rules.Length == 1 && rules[0].IdentityReference.Equals(identity.User)
+                        && rules[0].AccessControlType == AccessControlType.Allow && rules[0].FileSystemRights == FileSystemRights.FullControl
+                        && rules[0].InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit),
+                        "Only the current user has inheritable access to controller scratch");
+                }
+            }
             if (format[0] == "text") {
+                Require(tab.TextView != null && tab.Editor == null, "Mo Text needs no office controller");
                 var prior = File.ReadAllBytes(dest);
                 Require(await shell.SaveDocument(tab, dest, "update"), "Update this tab's published file");
                 var previous = Directory.GetFiles(evidence, "created.previous-*.txt").Single();
@@ -2127,14 +2252,6 @@ internal static class WorkspaceSmoke
                 File.AppendAllText(dest, "independent change");
                 Require(!await shell.SaveDocument(tab, dest, "update") && File.ReadAllText(dest).Contains("independent change"),
                     "External edit protected from Save");
-                var acl = Directory.GetAccessControl(tab.Editor.Session);
-                var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
-                using (var identity = WindowsIdentity.GetCurrent()) {
-                    Require(acl.AreAccessRulesProtected && rules.Length == 1 && rules[0].IdentityReference.Equals(identity.User)
-                        && rules[0].AccessControlType == AccessControlType.Allow && rules[0].FileSystemRights == FileSystemRights.FullControl
-                        && rules[0].InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit),
-                        "Only the current user has inheritable access to controller scratch");
-                }
             }
             Require(await shell.CloseDocument(tab), "Close created file");
             Require(await shell.OpenDocument(dest) && await shell.CloseDocument(shell.Current), "Reopen " + format[1]);
@@ -4215,7 +4332,8 @@ internal static class WorkspaceSmoke
             }
             return 0;
         }
-        if (args[0].StartsWith("language-",StringComparison.Ordinal))
+        // An unhandled UI exception would otherwise wait behind a dialog nobody can answer.
+        if (args[0].StartsWith("language-",StringComparison.Ordinal) || args[0]=="batch")
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -4351,6 +4469,7 @@ internal static class WorkspaceSmoke
                     await CheckAutomation(shell,args[1]);
                     await CheckScan(shell,args[1],args[2]);
                     await CheckArchive(shell,args[1],args[2]);
+                    await CheckText(shell,args[1]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

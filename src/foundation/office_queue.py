@@ -124,8 +124,19 @@ class OfficeQueue:
             raise
         try:
             temp = stage / "export.pdf"
-            async with asyncio.timeout(self._timeout):
-                await self._adapter.export(stage / ("input" + job.source.suffix.lower()), temp)
+            snapshot = stage / ("input" + job.source.suffix.lower())
+            for attempt in range(2):
+                try:
+                    async with asyncio.timeout(self._timeout):
+                        await self._adapter.export(snapshot, temp)
+                    break
+                except (RuntimeError, ConnectionError) as error:
+                    # The engine process died on this document. The adapter has
+                    # already stopped it and starts a fresh one; try once more
+                    # from a clean stage. Timeouts and cancellation are not retried.
+                    if attempt or isinstance(error, asyncio.CancelledError):
+                        raise
+                    await asyncio.to_thread(temp.unlink, missing_ok=True)
             job.state = "committing"
             await asyncio.to_thread(self._publish, temp, job.destination)
         finally:

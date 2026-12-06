@@ -92,6 +92,22 @@ Mo Archive is the seventh dedicated editor, opened from Home beside Mo Scan. Eve
 
 Safety, engine verified for every format: names that climb out of the folder, rooted, drive or device names, case-only duplicates, links and special files are listed in red and skipped on extraction; extraction writes into a private folder inside the destination and moves it into place only when complete; limits of 100,000 entries, 16 GiB expanded and a 1,000:1 ratio above 256 MiB stop bombs; free space is checked first; Stop removes the partial output and leaves the original unchanged. Mo Automation archive steps are pending.
 
+## Mo Text capabilities tracked in R15
+
+Mo Text opens TXT, LOG, Markdown, JSON, XML and HTML in a workspace tab. It uses the RichEdit control (msftedit) and needs no office controller. “Logic verified” means the file layer (`TextFiles.cs`) passed a Mono probe on Linux. “Windows” cells wait for the `batch` smoke (`CheckText`).
+
+| Area | Behaviour | Evidence |
+|---|---|---|
+| Encodings | Detects UTF-8 with or without BOM, UTF-16 LE/BE (with or without BOM), Windows-1256 and Windows-1252. Bytes that do not decode in the detected encoding are refused, never replaced. Data with NUL characters is refused as binary. The file can be reopened in another encoding, and saved in any listed encoding. | Logic verified; Windows pending |
+| Line endings | CRLF, LF and CR are detected and kept on save. Mixed endings are reported in the status bar and normalized to the chosen ending. | Logic verified; Windows pending |
+| Saving | “Save” of an opened file always asks for a new name; the original is untouched. Later saves update only the copy this tab published, keeping the exact previous bytes beside it. Saves are refused if that copy changed on disk. Characters that the chosen encoding cannot hold block the save with a message, never a substitution. | Logic verified; Windows pending |
+| Editing | Find, find previous, replace, replace all (one undo step), match case, go to line (Arabic-Indic digits accepted), wrap, right-to-left toggle (automatic for Arabic text), zoom, plain-text paste. | Windows pending |
+| Colors | JSON, XML, HTML, Markdown and log files are colored. Recoloring after edits stays out of the undo history (Text Object Model undo suspension). Files over one million characters open without colors. | Windows pending |
+| JSON and XML | Structure check, and formatting that changes whitespace only. XML refuses DTDs and external entities. | Logic verified; Windows pending |
+| Recovery and limits | An encrypted UTF-8 snapshot of unsaved text every 30 seconds. Files above 32 MB are refused. | Windows pending |
+| Mo Arabic | Insert marks, letters and punctuation at the caret, remove marks from the selection after a preview and confirmation, undo and redo, all inside the text tab. | Windows pending (existing selection smoke now runs against Mo Text) |
+| Not offered yet | Printing and PDF export of text tabs (these went through Writer before Mo Text), HTML preview. | — |
+
 ## Mo Automation and Mo Batch operation matrix
 
 The following approved rows await workflow evidence. In R13–R16 record exact input format, output format, verified operation and limits, adapter and version, preflight policy, a real fixture, result inspection and original hashes where applicable. Reuse the editor and tool capabilities above. A verified editor action becomes an Automation action after checking the adapter and chain end to end. [Owner approval](https://github.com/iegy/modocs/pull/18#issuecomment-7411401069)

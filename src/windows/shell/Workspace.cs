@@ -322,6 +322,7 @@ internal sealed partial class Shell
         RefreshGlyphs();
         foreach (var page in tabs.Pages) {
             if (page.ImageView != null) Colorize(page.ImageView);
+            if (page.TextView != null) { var themed = page.TextView; themed.Quiet(delegate { Colorize(themed); }); themed.Recolor(); }
             if (page.PdfView != null) Colorize(page.PdfView);
         }
         NewHome();
@@ -373,7 +374,7 @@ internal sealed partial class Shell
         RefreshWriterTools(tab,showHome);
         RefreshRibbonGroups(tab);
         arabicMenu.Visible=!showHome && tab!=null && !tab.ReadOnly;
-        arabicMenu.Enabled=tab!=null && !tab.Busy && tab.Editor != null && !tab.Editor.IsDisconnected;
+        arabicMenu.Enabled=tab!=null && !tab.Busy && (tab.TextView!=null || (tab.Editor != null && !tab.Editor.IsDisconnected));
         arabicMenu.AccessibleName=L("Mo Arabic text tools");
         star.Visible=!showHome && tab!=null && tab.FilePath!=null;
         if (star.Available) {
@@ -389,6 +390,7 @@ internal sealed partial class Shell
         arabic=ar;
         foreach(var page in tabs.Pages) {
             if(page.ImageView!=null) page.ImageView.SetLanguage(ar);
+            if(page.TextView!=null) page.TextView.SetLanguage(ar);
             if(page.PdfView!=null) page.PdfView.SetLanguage(ar);
         }
         WorkspaceSettings.Write("Language",ar ? "ar" : "en");

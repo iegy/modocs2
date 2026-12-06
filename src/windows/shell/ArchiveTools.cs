@@ -100,9 +100,10 @@ internal sealed partial class Shell
         return (Dictionary<string, object>)reader.DeserializeObject(File.ReadAllText((string)reply["report"], System.Text.Encoding.UTF8));
     }
 
-    string AskArchiveName(Form owner, string title, string value) {
+    // One line of text from the user; null when cancelled.
+    internal string AskValue(Form owner, string formName, string title, string value) {
         using (var box = Dialog(title)) {
-            box.Name = "archiveName";
+            box.Name = formName;
             box.Size = new Size(460, 170);
             var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(10) };
             var name = new TextBox { Name = "archiveNewName", Text = value, Dock = DockStyle.Fill, AccessibleName = title };
@@ -341,7 +342,7 @@ internal sealed partial class Shell
                 if (names.Length != 1) return;
                 string old = names[0].TrimEnd('/');
                 string leaf = old.Contains('/') ? old.Substring(old.LastIndexOf('/') + 1) : old;
-                string typed = AskArchiveName(box, L("Rename…"), leaf);
+                string typed = AskValue(box, "archiveName", L("Rename…"), leaf);
                 if (String.IsNullOrEmpty(typed) || typed == leaf) return;
                 if (typed.IndexOfAny(new[] { '/', '\\' }) >= 0) { status.Text = ArchiveMessage("BadName"); return; }
                 string renamed = old.Contains('/') ? old.Substring(0, old.LastIndexOf('/') + 1) + typed : typed;
@@ -377,7 +378,7 @@ internal sealed partial class Shell
                 if (names.Length != 1) return;
                 string ext = Path.GetExtension(names[0]).ToLowerInvariant();
                 if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) &&
-                    !new[] { ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".csv", ".tsv" }.Contains(ext)) {
+                    !TextFiles.IsText(ext) && !new[] { ".pdf", ".png", ".jpg", ".jpeg", ".csv", ".tsv" }.Contains(ext)) {
                     status.Text = L("MoDocs cannot open this kind of file. Extract it instead.");
                     return;
                 }
