@@ -424,6 +424,7 @@ internal sealed partial class Shell : Form
 
     internal async Task FocusTab(DocumentTab tab)
     {
+        if (tab != null && tab.TextView != null && !tab.Busy && Current == tab && !closing && !homeSelected) { tab.TextView.Editor.Focus(); return; }
         if (tab == null || tab.Editor == null || tab.ImageView != null || tab.PdfView != null || tab.Busy || tab.Child == IntPtr.Zero || Current != tab || closing || homeSelected) return;
         try { await tab.Editor.Call(new { cmd = "focus", tab = tab.Id }); }
         catch (Exception ex) { Error(ex); }

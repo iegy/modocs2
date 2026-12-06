@@ -192,7 +192,9 @@ internal static class TextFiles
                 file.Write(bytes, 0, bytes.Length);
                 file.Flush(true);
             }
-            File.Move(temp, full);
+            if (File.Exists(full) || Directory.Exists(full)) throw new IOException("UnsafeDestination");
+            try { File.Move(temp, full); }
+            catch (IOException) { if (File.Exists(full)) throw new IOException("UnsafeDestination"); throw; }
         } finally { File.Delete(temp); }
         return Digest(bytes);
     }

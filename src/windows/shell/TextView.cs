@@ -257,7 +257,7 @@ internal sealed class TextView : Panel
         tab.Busy = true; refresh();
         try {
             var content = await Task.Run(() => TextFiles.Load(path, key));
-            if (!tab.HasSaveTarget) savedDigest = content.Digest;
+            savedDigest = content.Digest;
             Show(content, false);
         } catch (Exception) {
             workspace.WorkspacePrompt("TextReopenFailed", tab.Title, "This file cannot be read with that encoding.");
