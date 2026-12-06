@@ -34,16 +34,37 @@ def logical_text(text):
         native = list(range(count))
     order = []
     offset = 0
+    try:
+        rotation = text.page.get_rotation() % 360
+    except Exception:  # noqa: BLE001 - a bare text page reads as upright
+        rotation = 0
+    # Horizontal position as shown on screen (larger is further right), and
+    # the line coordinate, for each page rotation.
+    across, along = {0: (lambda b: b[0], lambda b: b[1]), 90: (lambda b: b[1], lambda b: b[0]),
+                     180: (lambda b: -b[0], lambda b: b[1]), 270: (lambda b: -b[1], lambda b: b[0])}[rotation]
     for line in value.splitlines(keepends=True):
         words = list(re.finditer(r"\S+", line))
-        if len(words) > 1 and all(unicodedata.bidirectional(c) in ("AL", "NSM")
-                                  for word in words for c in word.group()):
+        arabic = [any(unicodedata.bidirectional(c) == "AL" for c in word.group()) for word in words]
+        pure = all(unicodedata.bidirectional(c) in ("AL", "NSM") for word in words for c in word.group())
+        # Right-to-left lines: all Arabic, or mostly Arabic with embedded
+        # left-to-right words (OCR text layers store mixed lines this way).
+        if len(words) > 1 and (pure or (any(arabic) and sum(arabic) * 2 >= len(words) and not all(arabic))):
             positions = [text.get_charbox(native[offset + word.start()]) for word in words]
-            if max(box[1] for box in positions) - min(box[1] for box in positions) < 8:
+            if max(along(box) for box in positions) - min(along(box) for box in positions) < 8:
+                ordered = sorted(zip(positions, words, arabic), key=lambda item: -across(item[0]))
+                if not pure:
+                    # Embedded left-to-right runs read left to right.
+                    runs, start = [], 0
+                    for i in range(1, len(ordered) + 1):
+                        if i == len(ordered) or ordered[i][2] != ordered[start][2]:
+                            run = ordered[start:i]
+                            runs.extend(run if run[0][2] else reversed(run))
+                            start = i
+                    ordered = runs
                 # Reorder the word runs; keep every original whitespace scalar.
                 last = 0
                 indices = []
-                for slot, (_, word) in zip(words, sorted(zip(positions, words), key=lambda pair: -pair[0][0])):
+                for slot, (_, word, _) in zip(words, ordered):
                     indices.extend(range(last, slot.start()))
                     indices.extend(range(word.start(), word.end()))
                     last = slot.end()

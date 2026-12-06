@@ -424,6 +424,26 @@ def text_plan(entries, root, rules, options=None, destination=None, collision="s
     return plan
 
 
+OCR_INPUT = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+
+
+def ocr_options(options):
+    import ocr
+    return {"languages": ocr.languages((options or {}).get("languages")), "force": bool((options or {}).get("force"))}
+
+
+def ocr_plan(entries, root, rules, options=None, destination=None, collision="suffix"):
+    """Searchable PDF copies of scans and photos, recognized locally (Arabic
+    and English). PDF pages that already have text are kept as they are."""
+    try:
+        options = ocr_options(options)
+    except Exception as error:  # noqa: BLE001 - OcrError carries the code
+        raise BatchError(str(error)) from None
+    plan = _convert_plan("scans", entries, root, rules, destination, collision, OCR_INPUT, lambda entry: ".pdf")
+    plan["ocr"] = options
+    return plan
+
+
 def image_plan(entries, root, rules, output="keep", destination=None, collision="suffix"):
     """JPEG and PNG copies, decoded and encoded by the shell."""
     if output not in IMAGE_OUTPUT:
@@ -792,6 +812,10 @@ class Runner:
                     journal.write(i=index, part=part)
                     if item.get("action") == "clean":
                         self._clean_one(item["source"], part, item["options"])
+                    elif item.get("action") == "ocr":
+                        self._ocr_one(item["source"], part, item["options"])
+                    elif self.plan.get("ocr") is not None:
+                        self._ocr_one(item["source"], part, self.plan["ocr"])
                     elif item.get("action") == "text":
                         self._text_one(item["source"], part, item["options"])
                     elif self.plan.get("extract") is not None:
@@ -856,6 +880,34 @@ class Runner:
             writer.write(result)
             writer.flush()
             os.fsync(writer.fileno())
+        os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    def _ocr_one(self, source, part, options):
+        import ocr  # the engine starts only for OCR runs
+        info = os.stat(source)
+        if info.st_size > PDF_LIMIT:
+            raise ItemRefused("PdfTooLarge")
+        self._step()
+        cancelled = self.cancel.is_set
+        try:
+            if source.casefold().endswith(".pdf"):
+                ocr.ocr_pdf(source, part, options["languages"], cancelled=cancelled, force=options.get("force"))
+            else:
+                ocr.ocr_image(source, part, options["languages"], cancelled=cancelled)
+        except ocr.OcrError as error:
+            if str(error) == "Cancelled":
+                raise BatchError("Cancelled") from None
+            if str(error) == "OcrMissing":
+                raise BatchError("OcrMissing") from None
+            raise ItemRefused(str(error)) from None
+        except FileExistsError:
+            raise
+        except OSError:
+            raise
+        except Exception:  # noqa: BLE001 - a damaged file fails alone
+            raise ItemRefused("UnreadablePdf") from None
+        with open(part, "rb+") as written:
+            os.fsync(written.fileno())
         os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     def _text_one(self, source, part, options):

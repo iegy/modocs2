@@ -36,6 +36,14 @@ try {
     # Fail the build, not the user's first PDF, if a binary wheel does not
     # match the bundled interpreter. Pillow and lxml are not shipped.
     & $python -B -s -c 'import sys, pikepdf, pypdfium2, olefile, fontTools.subset, pdf_secure, pdf_advanced; extra = sorted({m.split(".")[0] for m in sys.modules if m.split(".")[0] in ("PIL", "lxml")}); assert not extra, extra; print("PDF libraries", sys.version.split()[0], "pikepdf", pikepdf.__version__, "qpdf", pikepdf.__libqpdf_version__)'
+    # The same gate for text recognition: the bundled interpreter finds the
+    # bundled engine and turns a scanned page into a searchable PDF.
+    $ocrCheck = Join-Path ([IO.Path]::GetTempPath()) ("modocs-ocr-check-" + [Guid]::NewGuid().ToString('N') + ".pdf")
+    try {
+        & $python -B -s -c 'import sys, ocr, pdf_view, pypdfium2 as pdfium; print("OCR engine", ocr.engine()[0]); r = ocr.ocr_pdf(sys.argv[1], sys.argv[2], "ara+eng"); d = pdfium.PdfDocument(sys.argv[2]); t = pdf_view.read_text(d[0]); assert "Offline" in t and r["recognized"] == 1, (r, t); print("OCR build check", r)' (Join-Path $Repo 'tests/fixtures/ocr/scan.pdf') $ocrCheck
+    } finally {
+        if (Test-Path -LiteralPath $ocrCheck) { Remove-Item -LiteralPath $ocrCheck }
+    }
 } finally {
     $env:PATH = $originalPath
     $env:PYTHONHOME = $originalPythonHome

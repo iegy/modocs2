@@ -19,6 +19,8 @@ R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, w
 
 Next in R13: Office text extraction is not added because no verified adapter path exists yet; R13 then waits for R14–R16 operations. Then R14.
 
+PR #7 (PDF text extraction) is merged (d3c7fe6). R14 (PR #8): the OCR engine, Mo Batch/Automation OCR and the Mo Scan window are done and green on Windows (run 47592466055; metrics in TASKS.json). R14 stays in progress only for real scanner/camera hardware and a real scanned-page fixture, which need the owner's machine (R23). Next: R15 (text formats, Mo Archive, Mo Rescue), then R16, R22, R17, R18, R19; R23 is the owner's test, last.
+
 ## R11 and R12 · Mo PDF (merged)
 
 R10 (PR #1) and R11 (PR #2) are merged to develop with the owner's permission after green Windows runs. R12 (`feature/r12-advanced-pdf`, PR #3) follows once its Windows run is green.

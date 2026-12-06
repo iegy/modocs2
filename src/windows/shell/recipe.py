@@ -43,6 +43,8 @@ OPERATIONS = {
     "pdf_clean": ({"pdf"}, {}, {"metadata": (bool, False), "attachments": (bool, False), "javascript": (bool, False),
                                "compress": (bool, False)}),
     "pdf_text": ({"pdf"}, {"pdf": "other"}, {"page_marks": (bool, False)}),
+    "ocr": ({"image", "pdf"}, {"image": "pdf"}, {"languages": (("ara+eng", "ara", "eng"), "ara+eng"),
+                                                  "force": (bool, False)}),
 }
 WHEN = {"type": (("image", "office", "pdf", "other"), None), "larger_than_kb": (int, None, 0, 10 ** 9),
         "name_contains": (str, None), "negate": (bool, False)}
@@ -216,6 +218,8 @@ INTENTS = [
     ("office_pdf", [("pdf", "بي دي اف"), ("word", "excel", "powerpoint", "office", "document", "documents", "docx", "xlsx", "pptx", "وورد", "الوورد",
                                           "ورد", "اكسل", "الاكسل", "اكسيل", "باوربوينت", "الباوربوينت", "اوفيس",
                                           "مستند", "مستندات", "المستندات")]),
+    ("ocr", [("ocr", "searchable", "recognize text", "scanned", "scans", "قابل للبحث", "قابله للبحث", "قابلة للبحث",
+              "التعرف الضوئي", "تعرف ضوئي", "او سي ار", "الممسوحه", "ممسوحه", "الاسكانر", "سكانر")]),
     ("pdf_text", [("text", "txt", "نص", "النص", "نصوص", "النصوص", "الكلام"),
                    ("extract", "pull", "get", "export", "to text", "to txt", "استخرج", "استخراج", "طلع", "اسحب", "حول", "تحويل")]),
     ("pdf_clean", [("metadata", "author", "properties", "attachment", "script", "javascript", "بيانات وصفيه",
@@ -228,7 +232,7 @@ INTENTS = [
     ("rename", [("rename", "prefix", "suffix", "اعد تسميه", "اعاده تسميه", "سمي", "غير اسم", "غير الاسم", "بادئه", "لاحقه")]),
     ("organize", [("organize", "organise", "sort into folders", "group by", "نظم", "تنظيم", "رتب في مجلدات", "قسم")]),
 ]
-UNSUPPORTED = ["delete", "remove files", "erase", "email", "send", "upload", "share", "print", "ocr", "translate",
+UNSUPPORTED = ["delete", "remove files", "erase", "email", "send", "upload", "share", "print", "translate",
                "احذف الملفات", "امسح الملفات", "حذف الملفات", "ابعت", "ارسل", "ارفع", "شارك", "اطبع", "ترجم"]
 DUPLICATES = ["duplicate", "duplicates", "مكرر", "مكرره", "متكرر", "متكرره"]
 
@@ -289,6 +293,12 @@ def assist(text):
         if _has(part, DUPLICATES):
             notes.append("DuplicatesSeparately")
             continue
+        ocr_step = next((step for step in steps if step["op"] == "ocr"), None)
+        language = "ara" if _has(part, ("arabic only", "عربي فقط", "بالعربي بس", "عربي بس")) else \
+            "eng" if _has(part, ("english only", "انجليزي فقط", "انجليزي بس")) else None
+        if ocr_step is not None and language and not any(all(_has(part, g) for g in groups) for _, groups in INTENTS):
+            ocr_step["params"]["languages"] = language  # "…, Arabic only" refines the OCR step
+            continue
         if _has(part, UNSUPPORTED):
             unsupported.append(part.strip())
             continue
@@ -312,7 +322,15 @@ def assist(text):
             questions.append("ConvertWhat")
             continue
         for op in found:
-            if op == "pdf_text":
+            if op == "ocr":
+                if not any(step["op"] == "ocr" for step in steps):
+                    params = {}
+                    if _has(part, ("arabic only", "عربي فقط", "بالعربي بس", "عربي بس")):
+                        params["languages"] = "ara"
+                    elif _has(part, ("english only", "انجليزي فقط", "انجليزي بس")):
+                        params["languages"] = "eng"
+                    steps.append({"op": "ocr", "params": params})
+            elif op == "pdf_text":
                 if not any(step["op"] == "pdf_text" for step in steps):
                     steps.append({"op": "pdf_text", "params": {"page_marks": True} if page_marks else {}})
             elif op == "pdf_clean":
@@ -414,6 +432,9 @@ def step_plan(entries, root, step, destination, collision="suffix", labels=None)
             item.update(target=str(folder / (entry.stem + ext)), action="image", options=dict(params))
         elif chosen and op == "office_pdf":
             item.update(target=str(folder / (entry.stem + ".pdf")), action="office")
+        elif chosen and op == "ocr":
+            item.update(target=str(folder / (entry.stem + ".pdf")), action="ocr",
+                        options={"languages": params["languages"], "force": params["force"]})
         elif chosen and op == "pdf_text":
             item.update(target=str(folder / (entry.stem + ".txt")), action="text",
                         options={"page_marks": params["page_marks"]})

@@ -1398,9 +1398,279 @@ internal static class WorkspaceSmoke
             System.Text.Encoding.UTF8.GetString(extracted, 3, extracted.Length - 3) == "--- 1 ---\r\nMoDocs PDF\r\nمرحبا بالعالم\r\n",
             "Logical bilingual text with a page mark: " + System.Text.Encoding.UTF8.GetString(extracted));
         Require(File.ReadAllBytes(Path.Combine(readings, "مرحبا.pdf")).SequenceEqual(File.ReadAllBytes(bilingual)), "PDF original unchanged");
+
+        // R14 OCR with the bundled engine: scans and photos become searchable PDFs,
+        // then their text is read back and compared with what was printed.
+        string ocrFixtures = Path.GetFullPath(Path.Combine(fixtures, "..", "ocr"));
+        string scans = Path.Combine(evidence, "batch-scans"), searchable = Path.Combine(evidence, "batch-searchable"),
+            recognized = Path.Combine(evidence, "batch-recognized");
+        Directory.CreateDirectory(scans);
+        var scanNames = new[] { "scan.pdf", "scan-rotated.pdf", "clean.png", "degraded.png" };
+        foreach (var name in scanNames) File.Copy(Path.Combine(ocrFixtures, name), Path.Combine(scans, name));
+        var scanOriginals = scanNames.ToDictionary(n => n, n => File.ReadAllBytes(Path.Combine(scans, n)));
+        ((ComboBox)named("batchOperation")).SelectedIndex = 7;
+        Require(named("batchOcrLanguages").Visible && named("batchOcrForce").Visible && !named("batchPageMarks").Visible &&
+            !named("batchInPlace").Enabled, "OCR options");
+        named("batchSource").Text = scans;
+        named("batchDestination").Text = searchable;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview OCR: " + summary.Text);
+        Require(preview.VirtualListSize == 4, "Four scans planned: " + summary.Text);
+        var ocrClock = Stopwatch.StartNew();
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(searchable), "OCR started");
+        await waitIdle();
+        ocrClock.Stop();
+        if (summary.Text != String.Format(text("Finished: {0} files done, {1} failed.", false), 4, 0) &&
+            summary.Text != String.Format(text("Finished: {0} files done, {1} failed.", true), 4, 0)) {
+            // Diagnostics: each file's reason, and the bundled engine run directly.
+            for (int i = 0; i < preview.VirtualListSize; i++)
+                Console.WriteLine("OCR item: " + String.Join(" | ", preview.Items[i].SubItems.Cast<ListViewItem.ListViewSubItem>().Select(x => x.Text)));
+            string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "ocr", "tesseract.exe");
+            Console.WriteLine("OCR engine present: " + File.Exists(engine) + " " + engine);
+            if (File.Exists(engine)) {
+                var info = new ProcessStartInfo(engine, "\"" + Path.Combine(ocrFixtures, "clean.png") + "\" stdout -l ara+eng --psm 3 --tessdata-dir \"" +
+                    Path.Combine(Path.GetDirectoryName(engine), "tessdata") + "\"") {
+                    UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+                using (var direct = Process.Start(info)) {
+                    string printed = direct.StandardOutput.ReadToEnd(), error = direct.StandardError.ReadToEnd();
+                    direct.WaitForExit(120000);
+                    Console.WriteLine("OCR engine direct run: exit " + direct.ExitCode + " stderr " + error + " stdout " + printed);
+                }
+            }
+        }
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 4, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 4, 0), "OCR result: " + summary.Text);
+        Require(new HashSet<string>(Directory.GetFiles(searchable).Select(Path.GetFileName)).SetEquals(
+            new[] { "scan.pdf", "scan-rotated.pdf", "clean.pdf", "degraded.pdf" }), "Searchable copies");
+        foreach (var name in scanNames)
+            Require(File.ReadAllBytes(Path.Combine(scans, name)).SequenceEqual(scanOriginals[name]), "Scan original unchanged: " + name);
+
+        ((ComboBox)named("batchOperation")).SelectedIndex = 6;
+        ((CheckBox)named("batchPageMarks")).Checked = false;
+        named("batchSource").Text = searchable;
+        named("batchDestination").Text = recognized;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview recognized text: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(recognized), "Reading recognized text");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 4, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 4, 0), "Recognized text result: " + summary.Text);
+        var truth = OcrLines(File.ReadAllText(Path.Combine(ocrFixtures, "truth.txt"), System.Text.Encoding.UTF8));
+        var rates = new Dictionary<string, double>();
+        foreach (var name in new[] { "scan", "scan-rotated", "clean", "degraded" }) {
+            var found = OcrLines(File.ReadAllText(Path.Combine(recognized, name + ".txt"), System.Text.Encoding.UTF8));
+            int errors = truth.Sum(line => found.Select(other => EditDistance(line, other)).Concat(new[] { line.Length }).Min());
+            rates[name] = Math.Round((double)errors / truth.Sum(line => line.Length), 3);
+            // Which line costs the errors, for the record (ocr-lines.txt is UTF-8).
+            foreach (var line in truth) {
+                var closest = found.OrderBy(other => EditDistance(line, other)).FirstOrDefault() ?? "";
+                if (EditDistance(line, closest) > 3)
+                    File.AppendAllText(Path.Combine(evidence, "ocr-lines.txt"), name + "\texpected\t" + line + "\n" + name + "\tread\t" + closest + "\n",
+                        System.Text.Encoding.UTF8);
+            }
+        }
+        if (File.Exists(Path.Combine(evidence, "ocr-lines.txt")))
+            Console.WriteLine("OCR lines with errors (UTF-8 escaped): " + String.Concat(File.ReadAllText(Path.Combine(evidence, "ocr-lines.txt"),
+                System.Text.Encoding.UTF8).Select(c => c < 128 ? c.ToString() : "\\u" + ((int)c).ToString("x4"))));
+        File.WriteAllText(Path.Combine(evidence, "ocr-metrics.json"), "{" + String.Join(", ",
+            rates.Select(r => String.Format(System.Globalization.CultureInfo.InvariantCulture, "\"{0}\": {{\"cer\": {1}}}", r.Key, r.Value))) +
+            String.Format(System.Globalization.CultureInfo.InvariantCulture, ", \"seconds\": {0:F1}, \"files\": 4", ocrClock.Elapsed.TotalSeconds) + "}");
+        Console.WriteLine("OCR metrics " + File.ReadAllText(Path.Combine(evidence, "ocr-metrics.json")));
+        Require(rates["scan"] < 0.25 && rates["scan-rotated"] < 0.25 && rates["clean"] < 0.25 && rates["degraded"] < 0.45,
+            "OCR accuracy within limits: " + String.Join(", ", rates.Select(r => r.Key + "=" + r.Value)));
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order, scans made searchable and read back");
+    }
+
+    // Types a full path into the system open or save dialog the shell just opened.
+    static async Task FillFileDialog(string path, string stage) {
+        IntPtr dialog = IntPtr.Zero;
+        await Wait(() => {
+            dialog = GetForegroundWindow();
+            var name = new System.Text.StringBuilder(64);
+            uint owner;
+            GetWindowThreadProcessId(dialog, out owner);
+            GetClassName(dialog, name, name.Capacity);
+            return owner == (uint)Process.GetCurrentProcess().Id && name.ToString() == "#32770";
+        }, stage, 15000);
+        await Task.Delay(400);
+        Clipboard.SetText(path);
+        SendKeys.SendWait("%n");
+        SendKeys.SendWait("^a");
+        SendKeys.SendWait("^v");
+        await Task.Delay(150);
+        SendKeys.SendWait("{ENTER}");
+    }
+
+    static void Mouse(Control control, string name, MouseEventArgs args) {
+        typeof(Control).GetMethod(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .Invoke(control, new object[] { args });
+    }
+
+    // R14 Mo Scan: a skewed phone-style photo with a shadow and a clean page are
+    // added through the real file picker, straightened, cleaned up, cropped,
+    // reordered and saved as one searchable PDF; the originals stay unchanged.
+    static async Task CheckScan(Shell shell, string evidence, string fixtures) {
+        string ocrFixtures = Path.GetFullPath(Path.Combine(fixtures, "..", "ocr"));
+        string input = Path.Combine(evidence, "scan-input"), output = Path.Combine(evidence, "scan-output");
+        Directory.CreateDirectory(input);
+        Directory.CreateDirectory(output);
+        string photo = Path.Combine(input, "صورة الصفحة.jpg"), plain = Path.Combine(input, "page two.png");
+        using (var clean = new Bitmap(Path.Combine(ocrFixtures, "clean.png")))
+        using (var shot = new Bitmap(clean.Width + 200, clean.Height + 240, PixelFormat.Format24bppRgb)) {
+            using (var g = Graphics.FromImage(shot)) {
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.TranslateTransform(shot.Width / 2f, shot.Height / 2f);
+                g.RotateTransform(4);
+                g.TranslateTransform(-clean.Width / 2f, -clean.Height / 2f);
+                g.DrawImage(clean, 0, 0, clean.Width, clean.Height);
+                g.ResetTransform();
+                using (var shade = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, shot.Width, shot.Height),
+                    Color.FromArgb(120, 30, 30, 30), Color.FromArgb(0, 30, 30, 30), 0f))
+                    g.FillRectangle(shade, 0, 0, shot.Width, shot.Height);
+            }
+            shot.SetResolution(300, 300);
+            shot.Save(photo, ImageFormat.Jpeg);
+        }
+        File.Copy(Path.Combine(ocrFixtures, "clean.png"), plain);
+        var originals = new[] { photo, plain }.ToDictionary(f => f, File.ReadAllBytes);
+
+        var home = Children(shell).OfType<Button>().Single(b => b.Name == "moScan");
+        Require(home.Visible, "Mo Scan is on Home");
+        shell.BeginInvoke((Action)home.PerformClick);
+        await Wait(() => Application.OpenForms["MoScan"] != null, "Open Mo Scan from Home");
+        var box = Application.OpenForms["MoScan"];
+        Func<string, Control> named = name => box.Controls.Find(name, true).Single();
+        var list = (ListBox)named("scanPages");
+        var preview = (PictureBox)named("scanPreview");
+        var status = named("scanStatus");
+        Func<string, Button> button = name => (Button)named(name);
+        Require(!button("scanSave").Enabled && !button("scanStraighten").Enabled, "Nothing to save before pages are added");
+        int count = 0;
+        foreach (var path in new[] { photo, plain }) {
+            count++;
+            shell.BeginInvoke((Action)button("scanAdd").PerformClick);
+            await FillFileDialog(path, "Image picker for " + Path.GetFileName(path));
+            int expected = count;
+            await Wait(() => list.Items.Count == expected && button("scanAdd").Enabled, "Page added: " + status.Text, 30000);
+        }
+        Require(list.Items[0].ToString().Contains("صورة الصفحة.jpg") && list.Items[1].ToString().Contains("page two.png"), "Pages listed in order");
+
+        list.SelectedIndex = 0;
+        double skewBefore = ScanImaging.Skew((Bitmap)preview.Image);
+        Require(Math.Abs(skewBefore - 4) < 0.6, "The 4° skew is measured: " + skewBefore);
+        string shown = status.Text;
+        button("scanStraighten").PerformClick();
+        await Wait(() => button("scanStraighten").Enabled && status.Text != shown && status.Text.Contains("°"), "Straighten: " + status.Text, 30000);
+        double skewAfter = ScanImaging.Skew((Bitmap)preview.Image);
+        Require(Math.Abs(skewAfter) < 0.5, "Straightened: " + skewAfter);
+
+        ((ComboBox)named("scanMode")).SelectedIndex = 2;
+        using (var look = new Bitmap(preview.Image)) {
+            bool binary = true;
+            for (int y = 0; y < look.Height; y += 37)
+                for (int x = 0; x < look.Width; x += 37) {
+                    var c = look.GetPixel(x, y);
+                    if (!(c.R == c.G && c.G == c.B && (c.R < 16 || c.R > 239))) binary = false;
+                }
+            Require(binary, "Document look is black and white");
+            int light = 0, samples = 0;
+            for (int y = look.Height / 10; y < look.Height; y += look.Height / 10, samples++)
+                if (look.GetPixel(12, y).R > 239) light++;
+            Require(light >= samples - 1, "The shadow on the left edge became white paper: " + light + "/" + samples);
+        }
+
+        var full = preview.Image.Size;
+        float scale = Math.Min((float)preview.ClientSize.Width / full.Width, (float)preview.ClientSize.Height / full.Height);
+        float left = (preview.ClientSize.Width - full.Width * scale) / 2, top = (preview.ClientSize.Height - full.Height * scale) / 2;
+        Func<double, double, Point> at = (fx, fy) => new Point((int)(left + fx * full.Width * scale), (int)(top + fy * full.Height * scale));
+        Require(!button("scanCrop").Enabled, "Crop waits for a selection");
+        var from = at(0.03, 0.04); var to = at(0.97, 0.96);
+        Mouse(preview, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, from.X, from.Y, 0));
+        Mouse(preview, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 0, to.X, to.Y, 0));
+        Mouse(preview, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, to.X, to.Y, 0));
+        Require(button("scanCrop").Enabled, "Selection enables crop");
+        button("scanCrop").PerformClick();
+        await Wait(() => button("scanCrop").Enabled == false && button("scanTurnLeft").Enabled && preview.Image.Width < full.Width, "Crop applied", 30000);
+        var cropped = preview.Image.Size;
+        Require(Math.Abs(cropped.Width - full.Width * 0.94) < full.Width * 0.02 && Math.Abs(cropped.Height - full.Height * 0.92) < full.Height * 0.02,
+            "Cropped to the selection: " + cropped);
+        button("scanTurnRight").PerformClick();
+        await Wait(() => button("scanTurnRight").Enabled && preview.Image.Width == cropped.Height, "Rotate right", 30000);
+        button("scanTurnLeft").PerformClick();
+        await Wait(() => button("scanTurnLeft").Enabled && preview.Image.Size == cropped, "Rotate left back", 30000);
+
+        list.SelectedIndex = 1;
+        button("scanUp").PerformClick();
+        Require(list.Items[0].ToString().Contains("page two.png") && list.SelectedIndex == 0, "Page moved up");
+        button("scanDown").PerformClick();
+        Require(list.Items[0].ToString().Contains("صورة الصفحة.jpg") && list.SelectedIndex == 1, "Page moved back down");
+
+        // No scanner is attached to the test machine: the person is told so and nothing changes.
+        shown = status.Text;
+        shell.BeginInvoke((Action)button("scanAcquire").PerformClick);
+        try {
+            await Wait(() => button("scanAcquire").Enabled && status.Text != shown, "Scanner without a device", 20000);
+        } catch {
+            Capture(shell, evidence, "scan-device-dialog");
+            SendKeys.SendWait("{ESC}");
+            throw;
+        }
+        Require(status.Text == "No scanner or camera was found. Connect one and install its driver, or add image files." ||
+            status.Text == "لم يُعثر على ماسح ضوئي أو كاميرا. وصّل جهازًا وثبّت برنامج تشغيله، أو أضف ملفات صور.", "No scanner reported: " + status.Text);
+        Require(list.Items.Count == 2, "Pages unchanged without a scanner");
+
+        Require(((CheckBox)named("scanSearchable")).Checked && named("scanLanguages").Enabled, "Searchable PDF is the default");
+        string result = Path.Combine(output, "مسح ضوئي.pdf");
+        var clock = Stopwatch.StartNew();
+        shell.BeginInvoke((Action)button("scanSave").PerformClick);
+        await FillFileDialog(result, "Save dialog for the scan");
+        await Wait(() => File.Exists(result) && button("scanSave").Enabled, "Scan saved: " + status.Text, 240000);
+        clock.Stop();
+        Require(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(result), 0, 5) == "%PDF-", "Scan is a PDF");
+        Require(Directory.GetFiles(output).Select(Path.GetFileName).SequenceEqual(new[] { "مسح ضوئي.pdf" }), "No temporary files left beside the scan");
+        foreach (var pair in originals) Require(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value), "Image original unchanged: " + pair.Key);
+        Capture(shell, evidence, "scan-saved");
+        button("cancel").PerformClick();
+        await Wait(() => Application.OpenForms["MoScan"] == null, "Close Mo Scan after saving without a prompt");
+
+        Require(await shell.OpenDocument(result), "Open the saved scan " + shell.LastError);
+        var text = Children(shell.Current.PdfView).OfType<RichTextBox>().Single().Text;
+        var truth = OcrLines(File.ReadAllText(Path.Combine(ocrFixtures, "truth.txt"), System.Text.Encoding.UTF8));
+        var found = OcrLines(text);
+        int errors = truth.Sum(line => found.Select(other => EditDistance(line, other)).Concat(new[] { line.Length }).Min());
+        double cer = Math.Round((double)errors / truth.Sum(line => line.Length), 3);
+        File.WriteAllText(Path.Combine(evidence, "scan-metrics.json"), String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{{\"skew_measured\": {0}, \"skew_after\": {1}, \"page1_cer\": {2}, \"save_seconds\": {3:F1}, \"pages\": 2}}",
+            skewBefore, skewAfter, cer, clock.Elapsed.TotalSeconds));
+        Console.WriteLine("Scan metrics " + File.ReadAllText(Path.Combine(evidence, "scan-metrics.json")));
+        Require(cer < 0.35, "Straightened, shadowed photo reads back: CER " + cer + " text: " + text);
+        Require(await shell.CloseDocument(shell.Current), "Close the saved scan");
+        Console.WriteLine("PASS Mo Scan: picker import, 4° skew straightened, shadow removed, crop, rotate, reorder, no-scanner message, searchable PDF read back");
+    }
+
+    static List<string> OcrLines(string value) {
+        value = System.Text.RegularExpressions.Regex.Replace(value, "[\u200E\u200F\u202A-\u202E\uFEFF]", "");
+        return value.Split('\n').Select(l => String.Join(" ", l.Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries)))
+            .Where(l => l.Length > 0).ToList();
+    }
+
+    static int EditDistance(string a, string b) {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++) {
+            int previous = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.Length; j++) {
+                int kept = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), previous + (a[i - 1] == b[j - 1] ? 0 : 1));
+                previous = kept;
+            }
+        }
+        return row[b.Length];
     }
 
     // R13 Mo Automation: the rule-based assistant builds steps from an Arabic
@@ -1562,6 +1832,9 @@ internal static class WorkspaceSmoke
             System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0) + "}";  // a closing brace after a format spec is misread
         File.WriteAllText(Path.Combine(evidence, "automation-scale.json"), report);
         Console.WriteLine("Automation scale: " + report);
+        lock (run.Rows)
+            foreach (var row in run.Rows.Where(r => r[1] != "Result" && r[1] != "النتيجة"))
+                Console.WriteLine("Automation scale problem: " + String.Join(" | ", row));
         Require((string)result["state"] == "done" && Convert.ToInt32(result["failed"]) == 0 && made.Length == 100,
             "100 documents through three steps: " + result["state"] + " " + result["error"] + " " + made.Length);
         Require(made[0] == "001 - تقرير 001.pdf" && made[99] == "100 - تقرير 100.pdf", "Numbered PDF names: " + made[0] + " … " + made[99]);
@@ -3924,6 +4197,7 @@ internal static class WorkspaceSmoke
                 else if (args[0]=="batch") {
                     await CheckBatch(shell,args[1],args[2]);
                     await CheckAutomation(shell,args[1]);
+                    await CheckScan(shell,args[1],args[2]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

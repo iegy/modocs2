@@ -64,7 +64,7 @@ class Worker:
 
     def handle(self, req):
         cmd = req.get("cmd")
-        if cmd in ("plan", "run", "duplicates", "undo") and self.busy():
+        if cmd in ("plan", "run", "duplicates", "undo", "scan_pdf") and self.busy():
             raise be.BatchError("Busy")
         if cmd == "plan":
             entries = self.entries(req)
@@ -79,6 +79,9 @@ class Worker:
                                         req.get("collision", "suffix"))
             elif req.get("kind") == "pdfs":
                 plan = be.pdf_plan(entries, req["root"], req.get("rules") or {}, req.get("pdf"), req.get("destination"),
+                                   req.get("collision", "suffix"))
+            elif req.get("kind") == "scans":
+                plan = be.ocr_plan(entries, req["root"], req.get("rules") or {}, req.get("ocr"), req.get("destination"),
                                    req.get("collision", "suffix"))
             elif req.get("kind") == "texts":
                 plan = be.text_plan(entries, req["root"], req.get("rules") or {}, req.get("text"), req.get("destination"),
@@ -130,7 +133,30 @@ class Worker:
 
             threading.Thread(target=search, name="mo-duplicates", daemon=True).start()
             return job.status()
+        if cmd == "scan_pdf":
+            # Mo Scan: pages are JPEG files the shell prepared in its session
+            # folder; the result goes to a new file the shell then moves into place.
+            import ocr
+            job = self.search = Job("scan")
+            self.latest = "search"
+
+            def assemble():
+                try:
+                    job.result = ocr.scan_pdf(req["pages"], req["target"], req.get("languages"),
+                                              lambda done, total: setattr(job, "done", done) or setattr(job, "total", total),
+                                              job.cancel.is_set)
+                    job.state = "done"
+                except ocr.OcrError as error:
+                    job.state, job.error = ("cancelled", None) if str(error) == "Cancelled" else ("failed", str(error))
+                except Exception as error:  # noqa: BLE001 - reported to the shell
+                    job.state, job.error = "failed", type(error).__name__
+
+            threading.Thread(target=assemble, name="mo-scan", daemon=True).start()
+            return job.status()
         if cmd == "status":
+            if self.search is not None and self.latest == "search" and self.search.kind == "scan":
+                job = self.search
+                return dict(job.status(), **(job.result or {}))
             if self.search is not None and self.latest == "search":
                 job = self.search
                 result = job.result if job.state == "done" else None
