@@ -7,7 +7,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-import archive as a
+# Check the packaged controller, not the source file beside this script.
+sys.path = [entry for entry in sys.path if Path(entry or ".").resolve() != Path(__file__).resolve().parent]
+import archive as a  # noqa: E402
+
+assert Path(a.__file__).parent.name == "controller", a.__file__
 
 rar = sys.argv[1]
 root = Path(tempfile.mkdtemp(prefix="modocs-archive-check-"))

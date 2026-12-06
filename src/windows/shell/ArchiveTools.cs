@@ -121,8 +121,13 @@ internal sealed partial class Shell
         }
     }
 
-    internal async Task OpenArchive(string initial = null) {
-        if (closing) return;
+    // Modal like the other tools; the work inside runs asynchronously.
+    internal Task OpenArchive(string initial = null) {
+        if (!closing) ShowArchive(initial);
+        return Task.FromResult(true);
+    }
+
+    void ShowArchive(string initial) {
         using (var box = Dialog(L("Mo Archive"))) {
             box.Name = "MoArchive";
             box.FormBorderStyle = FormBorderStyle.Sizable;
