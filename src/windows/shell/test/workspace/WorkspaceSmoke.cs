@@ -1463,7 +1463,17 @@ internal static class WorkspaceSmoke
             var found = OcrLines(File.ReadAllText(Path.Combine(recognized, name + ".txt"), System.Text.Encoding.UTF8));
             int errors = truth.Sum(line => found.Select(other => EditDistance(line, other)).Concat(new[] { line.Length }).Min());
             rates[name] = Math.Round((double)errors / truth.Sum(line => line.Length), 3);
+            // Which line costs the errors, for the record (ocr-lines.txt is UTF-8).
+            foreach (var line in truth) {
+                var closest = found.OrderBy(other => EditDistance(line, other)).FirstOrDefault() ?? "";
+                if (EditDistance(line, closest) > 3)
+                    File.AppendAllText(Path.Combine(evidence, "ocr-lines.txt"), name + "\texpected\t" + line + "\n" + name + "\tread\t" + closest + "\n",
+                        System.Text.Encoding.UTF8);
+            }
         }
+        if (File.Exists(Path.Combine(evidence, "ocr-lines.txt")))
+            Console.WriteLine("OCR lines with errors (UTF-8 escaped): " + String.Concat(File.ReadAllText(Path.Combine(evidence, "ocr-lines.txt"),
+                System.Text.Encoding.UTF8).Select(c => c < 128 ? c.ToString() : "\\u" + ((int)c).ToString("x4"))));
         File.WriteAllText(Path.Combine(evidence, "ocr-metrics.json"), "{" + String.Join(", ",
             rates.Select(r => String.Format(System.Globalization.CultureInfo.InvariantCulture, "\"{0}\": {{\"cer\": {1}}}", r.Key, r.Value))) +
             String.Format(System.Globalization.CultureInfo.InvariantCulture, ", \"seconds\": {0:F1}, \"files\": 4", ocrClock.Elapsed.TotalSeconds) + "}");

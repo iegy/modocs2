@@ -19,7 +19,7 @@ R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, w
 
 Next in R13: Office text extraction is not added because no verified adapter path exists yet; R13 then waits for R14–R16 operations. Then R14.
 
-PR #7 (PDF text extraction) is merged (d3c7fe6). R14 is on `feature/r14-ocr` (PR #8, draft): Tesseract 5.5.3 built from source with pinned vcpkg as one static tesseract.exe, pinned Arabic/English models, an own reading-order text layer, Mo Batch and Mo Automation OCR, and a Windows smoke that writes `ocr-metrics.json`. The engine build uses overlay ports that switch off curl, libarchive, GIF, WebP and JPEG 2000 (the stock ports require them), and the vcpkg binary cache is saved even when later steps fail. The Mo Scan window is in this PR too: add images, scanner through WIA where present, rotate, straighten, crop, gray/document cleanup, page order, and one searchable PDF (`scan_pdf`), with a smoke that writes `scan-metrics.json`. No CI machine has a scanner, so real WIA acquisition is left for the owner's R23 test. Open in this PR: the first Windows OCR run (older engine) failed 4 of 4 files; the smoke now prints the per-file reason and a direct engine run, and the build now runs an end-to-end OCR check.
+PR #7 (PDF text extraction) is merged (d3c7fe6). R14 (PR #8): the OCR engine, Mo Batch/Automation OCR and the Mo Scan window are done and green on Windows (run 47592466055; metrics in TASKS.json). R14 stays in progress only for real scanner/camera hardware and a real scanned-page fixture, which need the owner's machine (R23). Next: R15 (text formats, Mo Archive, Mo Rescue), then R16, R22, R17, R18, R19; R23 is the owner's test, last.
 
 ## R11 and R12 · Mo PDF (merged)
 
