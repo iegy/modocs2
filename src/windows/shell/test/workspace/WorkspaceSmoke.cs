@@ -1796,6 +1796,82 @@ internal static class WorkspaceSmoke
         Console.WriteLine("PASS Mo Text encodings, editing, colors, find, structure, recovery and saving");
     }
 
+    // BMP, GIF, TIFF and ICO open for viewing only; several pages or frames are refused, never cut to the first.
+    static async Task CheckImageFormats(Shell shell, string evidence) {
+        softFailures.Clear();
+        string work = Path.Combine(evidence, "image-formats");
+        Directory.CreateDirectory(work);
+        Func<int, Bitmap> make = delegate(int side) {
+            var picture = new Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var paint = Graphics.FromImage(picture)) paint.Clear(Color.FromArgb(255, 230, 120, 20));
+            return picture;
+        };
+        Func<Color, bool> orange = delegate(Color c) { return Math.Abs(c.R - 230) <= 40 && Math.Abs(c.G - 120) <= 40 && Math.Abs(c.B - 20) <= 40; };
+        Func<string, int, Task> viewed = async delegate(string file, int side) {
+            string name = Path.GetFileName(file);
+            Soft(await shell.OpenDocument(file), "Open " + name + " " + shell.LastError);
+            var tab = shell.Current;
+            if (tab == null || tab.ImageView == null) { Soft(false, name + " opens in the image viewer"); return; }
+            using (var shown = tab.ImageView.CloneImage())
+                Soft(shown.Width == side && shown.Height == side && orange(shown.GetPixel(side / 2, side / 2)),
+                    name + " shows " + shown.Width + "x" + shown.Height + " " + shown.GetPixel(side / 2, side / 2));
+            Soft(tab.ReadOnly && !tab.Dirty, name + " is view-only: readOnly=" + tab.ReadOnly + " dirty=" + tab.Dirty);
+            Soft(await shell.CloseDocument(tab), "Close " + name);
+        };
+        var formats = new[] { Tuple.Create("صورة.bmp", System.Drawing.Imaging.ImageFormat.Bmp),
+            Tuple.Create("صورة.gif", System.Drawing.Imaging.ImageFormat.Gif), Tuple.Create("صورة.tif", System.Drawing.Imaging.ImageFormat.Tiff) };
+        foreach (var format in formats) {
+            string file = Path.Combine(work, format.Item1);
+            using (var picture = make(48)) picture.Save(file, format.Item2);
+            await viewed(file, 48);
+        }
+        // An icon holds the same picture in several sizes: the largest is shown.
+        Func<int, byte[]> png = delegate(int side) {
+            using (var picture = make(side)) using (var memory = new MemoryStream()) { picture.Save(memory, System.Drawing.Imaging.ImageFormat.Png); return memory.ToArray(); }
+        };
+        byte[] small = png(16), large = png(64);
+        using (var icon = new MemoryStream()) {
+            var write = new BinaryWriter(icon);
+            write.Write((ushort)0); write.Write((ushort)1); write.Write((ushort)2);
+            write.Write((byte)16); write.Write((byte)16); write.Write((byte)0); write.Write((byte)0); write.Write((ushort)1); write.Write((ushort)32);
+            write.Write(small.Length); write.Write(6 + 32);
+            write.Write((byte)64); write.Write((byte)64); write.Write((byte)0); write.Write((byte)0); write.Write((ushort)1); write.Write((ushort)32);
+            write.Write(large.Length); write.Write(6 + 32 + small.Length);
+            write.Write(small); write.Write(large); write.Flush();
+            File.WriteAllBytes(Path.Combine(work, "أيقونة.ico"), icon.ToArray());
+        }
+        await viewed(Path.Combine(work, "أيقونة.ico"), 64);
+
+        // Two TIFF pages: refused with its own reason, and the file stays as it was.
+        string pages = Path.Combine(work, "صفحتان.tif");
+        var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(e => e.MimeType == "image/tiff");
+        using (var first = make(32)) using (var second = make(32)) {
+            var parameters = new System.Drawing.Imaging.EncoderParameters(1);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.MultiFrame);
+            first.Save(pages, codec, parameters);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.FrameDimensionPage);
+            first.SaveAdd(second, parameters);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.SaveFlag, (long)System.Drawing.Imaging.EncoderValue.Flush);
+            first.SaveAdd(parameters);
+        }
+        byte[] pagesBefore = File.ReadAllBytes(pages);
+        Soft(!await shell.OpenDocument(pages) && shell.LastError == "MultiFrameImage", "Two-page TIFF refused: " + shell.LastError);
+        Soft(File.ReadAllBytes(pages).SequenceEqual(pagesBefore), "Refused TIFF unchanged");
+        // Two GIF frames: the same rule.
+        byte[] frame = { 0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00 };
+        var animated = new List<byte>(new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF });
+        animated.AddRange(frame); animated.AddRange(frame); animated.Add(0x3B);
+        string moving = Path.Combine(work, "متحركة.gif");
+        File.WriteAllBytes(moving, animated.ToArray());
+        Soft(!await shell.OpenDocument(moving) && shell.LastError == "MultiFrameImage", "Animated GIF refused: " + shell.LastError);
+        // A text file renamed to an image is refused, not shown blank.
+        string fake = Path.Combine(work, "ليست صورة.bmp");
+        File.WriteAllText(fake, "plain text", new System.Text.UTF8Encoding(false));
+        Soft(!await shell.OpenDocument(fake), "A text file named .bmp is refused");
+        if (softFailures.Count > 0) throw new InvalidOperationException("Image formats: " + String.Join(" | ", softFailures));
+        Console.WriteLine("PASS Image viewer: BMP, GIF, TIFF and ICO open view-only; two-page TIFF and animated GIF refused; originals untouched");
+    }
+
     static async Task CheckArchive(Shell shell, string evidence, string fixtures) {
         bool ar = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar";
         Func<string, string> say = english => WorkspaceText.Get(english, ar);
@@ -4534,6 +4610,7 @@ internal static class WorkspaceSmoke
                     await CheckArchive(shell,args[1],args[2]);
                     await CheckText(shell,args[1]);
                     await CheckAutomationArchive(shell,args[1]);
+                    await CheckImageFormats(shell,args[1]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

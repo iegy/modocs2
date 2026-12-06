@@ -311,7 +311,7 @@ internal sealed partial class Shell : Form
         else if (ext == ".potx") ext = ".pptx";
         else if (ext == ".otp") ext = ".odp";
         if (!WriterFormat(ext) && !CalcFormat(ext) && !PresentationFormat(ext) && !TextFiles.IsText(ext) &&
-            !new[] { ".pdf", ".png", ".jpg", ".jpeg" }.Contains(ext))
+            !new[] { ".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".ico" }.Contains(ext))
         { message.Text = L("Unsupported file type."); return false; }
         if (lowMemory) {
             var memory = OperationJournal.ReadMemory();
@@ -325,10 +325,10 @@ internal sealed partial class Shell : Form
                 }
             }
         }
-        bool image = ext == ".png" || ext == ".jpg" || ext == ".jpeg";
+        bool image = new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".ico" }.Contains(ext);
 
         var tab = new DocumentTab { Id = ++sequence, Busy = true, Opening = true, Extension = ext, FilePath = path,
-            ReadOnly = viewOnly || new[] { ".pdf", ".jpg", ".jpeg", ".png" }.Contains(ext),
+            ReadOnly = viewOnly || new[] { ".pdf", ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".ico" }.Contains(ext),
             Title = path == null ? TemplateLabel(template) : Path.GetFileName(path) };
         homeSelected = false; homeDirty = true;
         tabs.Add(tab); // Selecting the new tab refreshes the workspace.
@@ -375,7 +375,7 @@ internal sealed partial class Shell : Form
                 return true;
             }
             if (image) {
-                var bitmap = await Task.Run(() => ImageViewer.LoadBitmap(path, lowMemory));
+                var bitmap = await Task.Run(() => ImageViewer.LoadBitmap(path, lowMemory, true));
                 if (tab.CancelOpen) { bitmap.Dispose(); throw new OperationCanceledException(); }
                 loading.Dispose();
                 tab.ImageView = new ImageViewer(bitmap, arabic, tab, this, RefreshUI);
@@ -626,6 +626,12 @@ internal sealed partial class Shell : Form
             message.Text = L("The destination exists or changed. Choose a new filename.");
         else if (LastError == "ChangedRetained")
             message.Text = L("Another writer changed the destination. Its version is in the adjacent previous-version backup. Save As to continue.");
+        else if (LastError == "MultiFrameImage")
+            message.Text = L("This image has several pages or frames. MoDocs opens single-frame images only.");
+        else if (LastError == "UnsupportedImage")
+            message.Text = L("This image format is not supported. MoDocs opens JPEG, PNG, BMP, GIF, TIFF and ICO images.");
+        else if (LastError == "ImageTooLarge")
+            message.Text = L("The image is larger than 24 megapixels or 100 MB.");
         else if (LastError == "ImageMemoryPressure")
             message.Text = L("Close another document or free memory before opening this image.");
         else message.Text = L("Operation failed. Open About MoDocs to export diagnostics.");
@@ -674,7 +680,7 @@ internal sealed partial class Shell : Form
     {
         if (closing) return;
         using (var dialog = new OpenFileDialog { Title = L("Open…"), Multiselect = true, Filter = filter ??
-            L("Supported files")+"|*.docx;*.odt;*.rtf;*.doc;*.dotx;*.ott;*.xlsx;*.xltx;*.xls;*.ods;*.ots;*.csv;*.tsv;*.pptx;*.odp;*.ppt;*.potx;*.otp;*.txt;*.pdf;*.png;*.jpg;*.jpeg" })
+            L("Supported files")+"|*.docx;*.odt;*.rtf;*.doc;*.dotx;*.ott;*.xlsx;*.xltx;*.xls;*.ods;*.ots;*.csv;*.tsv;*.pptx;*.odp;*.ppt;*.potx;*.otp;*.txt;*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico" })
             if (dialog.ShowDialog(this)==DialogResult.OK)
                 foreach (string file in dialog.FileNames) await OpenDocument(file);
     }
