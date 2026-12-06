@@ -48,6 +48,7 @@ PR #8 merged once its Windows run was green. R15 starts with Mo Archive:
 - A conversion refuses (and reports) an archive that is encrypted, damaged, empty or has entries it would have to skip (unsafe names, links); nothing is converted with parts missing. The new archive is verified by `archive.create` before it is published. Recipes carry no passwords.
 - Files: `recipe.py` (type `archive`, ops, planning), `batch_engine.py` `_archive_one`, `AutomationTools.cs` (steps, `kind` and `level` parameters, hints), `BatchTools.cs` (refusal texts), Arabic strings in `WorkspaceText.cs`. The parameter is `kind`, not `format`, because the defaults table is shared with the image step.
 - Windows evidence pending: smoke `CheckAutomationArchive` in the `batch` phase.
+- CI hardening found by this PR's runs: every build download (`curl.exe` in build.ps1 and stage_ocr.ps1) now retries four times with a connect timeout, because a LibreOffice mirror timed out once; each file is still checked by SHA-256 afterwards. The smoke `Key` helper holds Shift and Control for 20 ms around the key, because a three-row Calc selection collapsed once when the modifier was released in the same instant (cause inferred, not traced). The Arabic round trip keystroke loss after combining marks is the known issue in KNOWN-ISSUES.md; its failure now prints the saved text.
 
 Next in R15: EPUB/XPS reading, image formats (TIFF, WebP), Mo Rescue.
 

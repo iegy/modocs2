@@ -36,10 +36,16 @@ internal static class WorkspaceSmoke
     // dialogs. SendWait on this STA can wait inside the modal it just opened.
     static void Key(Keys key, bool control = false, bool shift = false)
     {
+        // A person holds a modifier for tens of milliseconds. Released in the
+        // same instant, the engine sometimes read Down without Shift and a
+        // three-row selection collapsed to one cell on CI.
+        bool modified = control || shift;
         if (control) keybd_event((byte)Keys.ControlKey, 0, 0, UIntPtr.Zero);
         if (shift) keybd_event((byte)Keys.ShiftKey, 0, 0, UIntPtr.Zero);
+        if (modified) System.Threading.Thread.Sleep(20);
         keybd_event((byte)key, 0, 0, UIntPtr.Zero);
         keybd_event((byte)key, 0, 2, UIntPtr.Zero);
+        if (modified) System.Threading.Thread.Sleep(20);
         if (shift) keybd_event((byte)Keys.ShiftKey, 0, 2, UIntPtr.Zero);
         if (control) keybd_event((byte)Keys.ControlKey, 0, 2, UIntPtr.Zero);
     }
