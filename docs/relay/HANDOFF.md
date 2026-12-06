@@ -39,6 +39,9 @@ PR #8 merged once its Windows run was green. R15 starts with Mo Archive:
 - Shell: `tab.TextView` beside `ImageView`/`PdfView`; open, save, close prompt, focus, theme, language and recovery are routed. Print, PDF export and Writer tools are disabled for text tabs (TXT PDF export went through Writer before; restoring it is open). Mo Arabic works natively in the text tab (`RunTextArabic`). `AskValue` (formerly the archive rename prompt) is shared.
 - Smoke: `CheckText` in the `batch` phase; `CheckNew` now checks controller scratch ACLs on the Writer case, since text tabs have no controller.
 
+- Windows run 47647392568 is fully green. Windows-only RichEdit rules found by trace and kept in code: create the window before assigning text; call `Recolor()` after every theme pass; run theme, attach and creation passes inside `TextView.Quiet()` and fix the baseline in `Ready()`, otherwise an untouched tab looks edited and closing it asks a question nobody can answer.
+- Office export: `OfficeQueue._export` repeats the export once when the engine process dies (found by the 100-document Automation scale run). Open: `export_service.py` still reports only `failed` without a reason.
+
 Next in R15: Mo Archive automation steps, EPUB/XPS reading, image formats, Mo Rescue.
 
 ## R11 and R12 · Mo PDF (merged)
