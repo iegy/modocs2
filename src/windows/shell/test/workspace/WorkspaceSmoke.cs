@@ -48,6 +48,7 @@ internal static class WorkspaceSmoke
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr owner);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog,int id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, string lParam);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
@@ -1651,6 +1652,157 @@ internal static class WorkspaceSmoke
         Require(cer < 0.35, "Straightened, shadowed photo reads back: CER " + cer + " text: " + text);
         Require(await shell.CloseDocument(shell.Current), "Close the saved scan");
         Console.WriteLine("PASS Mo Scan: picker import, 4° skew straightened, shadow removed, crop, rotate, reorder, no-scanner message, searchable PDF read back");
+    }
+
+    // A folder picker (SHBrowseForFolder) has no text box: select the folder
+    // with BFFM_SETSELECTIONW, the message the dialog itself handles, then OK.
+    static async Task FillFolderDialog(string path, string stage) {
+        IntPtr dialog = IntPtr.Zero;
+        await Wait(() => {
+            dialog = GetForegroundWindow();
+            var name = new System.Text.StringBuilder(64);
+            uint owner;
+            GetWindowThreadProcessId(dialog, out owner);
+            GetClassName(dialog, name, name.Capacity);
+            return owner == (uint)Process.GetCurrentProcess().Id && name.ToString() == "#32770";
+        }, stage, 15000);
+        await Task.Delay(400);
+        SendMessage(dialog, 0x400 + 103, (IntPtr)1, path);
+        await Task.Delay(300);
+        PostMessage(GetDlgItem(dialog, 1), 0xF5, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // R15 Mo Archive: a ZIP protected with AES is made through the real pickers,
+    // grows by one file, renames and removes an entry, opens an entry view-only
+    // in a tab, refuses a wrong password, tests and extracts; a RAR5 archive is
+    // browsed read-only and extracted; a hostile ZIP writes only its safe files.
+    static async Task CheckArchive(Shell shell, string evidence, string fixtures) {
+        bool ar = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar";
+        Func<string, string> say = english => WorkspaceText.Get(english, ar);
+        string archives = Path.GetFullPath(Path.Combine(fixtures, "..", "archive"));
+        string work = Path.Combine(evidence, "archive-work");
+        Directory.CreateDirectory(work);
+        string report = Path.Combine(work, "تقرير.txt"), table = Path.Combine(work, "notes.csv");
+        File.WriteAllText(report, "تقرير المبيعات\r\nSales report\r\n", System.Text.Encoding.UTF8);
+        File.WriteAllText(table, "item,count\r\nقلم,3\r\n", System.Text.Encoding.UTF8);
+        string target = Path.Combine(work, "أرشيف.zip");
+
+        var home = Children(shell).OfType<Button>().Single(b => b.Name == "moArchive");
+        Require(home.Visible, "Mo Archive is on Home");
+        shell.BeginInvoke((Action)home.PerformClick);
+        await Wait(() => Application.OpenForms["MoArchive"] != null, "Open Mo Archive from Home");
+        var box = Application.OpenForms["MoArchive"];
+        Func<string, Control> named = name => box.Controls.Find(name, true).Single();
+        Func<string, Button> button = name => (Button)named(name);
+        var list = (ListView)named("archiveEntries");
+        var status = named("archiveStatus");
+        var password = (TextBox)named("archivePassword");
+        Func<bool> idle = () => button("archiveOpen").Enabled;
+        Func<string, int> row = name => list.Items.Cast<ListViewItem>().ToList().FindIndex(i => i.Text == name);
+        Action<string> select = name => {
+            list.SelectedIndices.Clear();
+            int index = row(name);
+            Require(index >= 0, "Entry listed: " + name);
+            list.Items[index].Selected = true;
+            list.Focus();
+        };
+        Require(!button("archiveAdd").Enabled && !button("archiveExtractAll").Enabled, "Nothing to change before an archive is open");
+
+        password.Text = "سر";
+        shell.BeginInvoke((Action)button("archiveNew").PerformClick);
+        await FillFileDialog(report, "Pick the file for the new archive");
+        await FillFileDialog(target, "Name the new archive");
+        await Wait(() => idle() && list.Items.Count == 1, "Archive made: " + status.Text, 60000);
+        Require(File.Exists(target), "The archive is on disk");
+        byte[] raw = File.ReadAllBytes(target);
+        bool aes = false;
+        for (int i = 0; i + 3 < raw.Length; i++)
+            if (raw[i] == 0x01 && raw[i + 1] == 0x99 && raw[i + 2] == 0x07 && raw[i + 3] == 0x00) { aes = true; break; }
+        Require(aes, "The ZIP entry carries the WinZip AES field");
+        Require(list.Items[0].SubItems[3].Text == say("File, protected"), "The entry shows as protected");
+
+        shell.BeginInvoke((Action)button("archiveAdd").PerformClick);
+        await FillFileDialog(table, "Add a file");
+        await Wait(() => idle() && list.Items.Count == 2, "File added: " + status.Text, 60000);
+
+        select("notes.csv");
+        shell.BeginInvoke((Action)button("archiveRename").PerformClick);
+        await Wait(() => Application.OpenForms["archiveName"] != null, "Rename asks for a name");
+        var ask = Application.OpenForms["archiveName"];
+        ask.Controls.Find("archiveNewName", true).Single().Text = "data.csv";
+        ((Button)ask.Controls.Find("ok", true).Single()).PerformClick();
+        await Wait(() => idle() && row("data.csv") >= 0 && row("notes.csv") < 0, "Renamed: " + status.Text, 60000);
+
+        select("تقرير.txt");
+        var host = Children(shell).OfType<DocumentHost>().Single();
+        int tabs = host.Pages.Count;
+        button("archiveOpenEntry").PerformClick();
+        await Wait(() => idle() && host.Pages.Count == tabs + 1 && !shell.Current.Busy, "Entry opened in a tab: " + status.Text, 60000);
+        var opened = shell.Current;
+        Require(opened.ReadOnly, "An entry from an archive opens view-only");
+        Require(opened.FilePath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase) && !opened.FilePath.StartsWith(work),
+            "The tab shows a private copy, not the archive: " + opened.FilePath);
+        Require(await shell.CloseDocument(opened), "Close the archive entry");
+        box.Activate();
+
+        select("data.csv");
+        shell.BeginInvoke((Action)button("archiveRemove").PerformClick);
+        await Wait(() => Application.OpenForms["archiveRemoveConfirm"] != null, "Remove asks first");
+        ((Button)Application.OpenForms["archiveRemoveConfirm"].Controls.Find("confirm", true).Single()).PerformClick();
+        await Wait(() => idle() && list.Items.Count == 1 && row("تقرير.txt") == 0, "Removed: " + status.Text, 60000);
+
+        password.Text = "خطأ";
+        button("archiveTest").PerformClick();
+        await Wait(() => idle() && status.Text == say("The password is not correct."), "Wrong password refused: " + status.Text, 60000);
+        password.Text = "سر";
+        button("archiveTest").PerformClick();
+        string intact = say("The archive is intact: {0} files, {1} checked.");
+        await Wait(() => idle() && status.Text.StartsWith(intact.Substring(0, intact.IndexOf('{'))), "Test passes: " + status.Text, 60000);
+
+        string outFolder = Path.Combine(work, "out");
+        Directory.CreateDirectory(outFolder);
+        shell.BeginInvoke((Action)button("archiveExtractAll").PerformClick);
+        await FillFolderDialog(outFolder, "Extract all into a folder");
+        string extracted = Path.Combine(outFolder, "أرشيف", "تقرير.txt");
+        await Wait(() => idle() && File.Exists(extracted), "Extracted: " + status.Text, 60000);
+        Require(File.ReadAllBytes(extracted).SequenceEqual(File.ReadAllBytes(report)), "The extracted file matches the original byte for byte");
+
+        password.Text = "";
+        shell.BeginInvoke((Action)button("archiveOpen").PerformClick);
+        await FillFileDialog(Path.Combine(archives, "rar5-unicode.rar"), "Open a RAR5 archive");
+        await Wait(() => idle() && list.Items.Count > 0 && box.Text.Contains("rar5-unicode.rar"), "RAR listed: " + status.Text, 60000);
+        Require(!button("archiveAdd").Enabled && !button("archiveRemove").Enabled, "RAR is read-only");
+        string rarOut = Path.Combine(work, "rar-out");
+        Directory.CreateDirectory(rarOut);
+        shell.BeginInvoke((Action)button("archiveExtractAll").PerformClick);
+        await FillFolderDialog(rarOut, "Extract the RAR");
+        await Wait(() => idle() && Directory.Exists(Path.Combine(rarOut, "rar5-unicode")) &&
+            Directory.EnumerateFiles(Path.Combine(rarOut, "rar5-unicode"), "*", SearchOption.AllDirectories).Any(), "RAR extracted: " + status.Text, 60000);
+        var rarFiles = Directory.EnumerateFiles(Path.Combine(rarOut, "rar5-unicode"), "*", SearchOption.AllDirectories).ToList();
+        Console.WriteLine("RAR5 extracted: " + String.Join(" | ", rarFiles.Select(f => f.Substring(rarOut.Length + 1))
+            .Select(f => String.Concat(f.Select(c => c < 128 ? c.ToString() : "\\u" + ((int)c).ToString("x4"))))));
+
+        shell.BeginInvoke((Action)button("archiveOpen").PerformClick);
+        await FillFileDialog(Path.Combine(archives, "hostile-names.zip"), "Open the hostile ZIP");
+        await Wait(() => idle() && list.Items.Count == 7, "Hostile ZIP listed: " + status.Text, 60000);
+        int red = list.Items.Cast<ListViewItem>().Count(i => i.ForeColor == Color.Firebrick);
+        Require(red == 4, "Four unsafe names are marked: " + red);
+        string hostileOut = Path.Combine(work, "hostile-out");
+        Directory.CreateDirectory(hostileOut);
+        shell.BeginInvoke((Action)button("archiveExtractAll").PerformClick);
+        await FillFolderDialog(hostileOut, "Extract the hostile ZIP");
+        string landed = Path.Combine(hostileOut, "hostile-names");
+        await Wait(() => idle() && File.Exists(Path.Combine(landed, "ok.txt")), "Hostile ZIP extracted: " + status.Text, 60000);
+        var written = Directory.EnumerateFiles(work, "*", SearchOption.AllDirectories)
+            .Where(f => f.StartsWith(hostileOut, StringComparison.OrdinalIgnoreCase)).Select(f => f.Substring(landed.Length + 1)).OrderBy(f => f).ToList();
+        Require(written.SequenceEqual(new[] { "folder\\Same.txt", "ok.txt" }), "Only safe entries were written: " + String.Join(", ", written));
+        Require(!File.Exists(Path.Combine(hostileOut, "escape.txt")) && !File.Exists(Path.Combine(Path.GetPathRoot(work), "rooted.txt")),
+            "Nothing escaped the destination");
+        Require(status.Text.Contains("5"), "Five skipped entries are reported: " + status.Text);
+
+        ((Button)named("cancel")).PerformClick();
+        await Wait(() => Application.OpenForms["MoArchive"] == null, "Close Mo Archive");
+        Console.WriteLine("PASS Mo Archive: AES ZIP made through the pickers, add, rename, remove, view-only entry tab, wrong password, test, extract, RAR5 read-only extract, hostile names refused");
     }
 
     static List<string> OcrLines(string value) {
@@ -4198,6 +4350,7 @@ internal static class WorkspaceSmoke
                     await CheckBatch(shell,args[1],args[2]);
                     await CheckAutomation(shell,args[1]);
                     await CheckScan(shell,args[1],args[2]);
+                    await CheckArchive(shell,args[1],args[2]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

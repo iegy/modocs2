@@ -44,6 +44,9 @@ try {
     } finally {
         if (Test-Path -LiteralPath $ocrCheck) { Remove-Item -LiteralPath $ocrCheck }
     }
+    # Mo Archive: the bundled archive.dll writes an AES-256 ZIP and a 7Z with
+    # Arabic names, reads them back, and reads RAR5.
+    & $python -B -s -c 'import sys, tempfile, pathlib, archive as a; d = pathlib.Path(tempfile.mkdtemp()); f = d / "ملف.txt"; f.write_text("نص MoDocs", encoding="utf-8"); a.create(d / "z.zip", [{"source": str(f)}], "zip", passphrase="سر"); a.create(d / "s.7z", [{"source": str(f)}], "7z"); assert a.describe(d / "z.zip")["encrypted"]; o = d / "o"; o.mkdir(); [a.extract(d / n, o, passphrase=p) for n, p in (("z.zip", "سر"), ("s.7z", None))]; got = sorted(x.read_text(encoding="utf-8") for x in o.rglob("*.txt")); assert got == ["نص MoDocs"] * 2, got; r = a.test(sys.argv[1]); print("Archive build check: AES ZIP, 7Z and RAR5", r, a._lib()[1].version_number())' (Join-Path $Repo 'tests/fixtures/archive/rar5-solid.rar')
 } finally {
     $env:PATH = $originalPath
     $env:PYTHONHOME = $originalPythonHome
