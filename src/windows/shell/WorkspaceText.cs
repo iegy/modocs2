@@ -379,6 +379,8 @@ internal static class WorkspaceText
         { "Keep the date modified", "الإبقاء على تاريخ التعديل" },
         { "Copies never carry location, camera or other metadata. Phone photos are turned upright first.", "لا تحمل النسخ أبدًا بيانات الموقع أو الكاميرا أو أي بيانات وصفية أخرى. تُعدَّل صور الهاتف لتكون معتدلة أولًا." },
         { "{0} files are not JPEG or PNG and were left out.", "{0} ملفًا ليست JPEG أو PNG ولم تُضمَّن." },
+        { "This image has several pages or frames. MoDocs opens single-frame images only.", "تحتوي هذه الصورة على عدة صفحات أو إطارات. يفتح MoDocs الصور أحادية الإطار فقط." },
+        { "This image format is not supported. MoDocs opens JPEG, PNG, BMP, GIF, TIFF and ICO images.", "صيغة الصورة غير مدعومة. يفتح MoDocs صور JPEG وPNG وBMP وGIF وTIFF وICO." },
         { "Only single-frame JPEG and PNG images are supported.", "تُدعم صور JPEG وPNG أحادية الإطار فقط." },
         { "The image is larger than 24 megapixels or 100 MB.", "الصورة أكبر من 24 ميجابكسل أو 100 ميجابايت." },
         { "Not enough free memory for this image.", "لا توجد ذاكرة متاحة كافية لهذه الصورة." },

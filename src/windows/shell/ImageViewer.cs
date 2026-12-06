@@ -25,7 +25,8 @@ internal sealed class ImageViewer : Panel
     readonly PictureBox picture;
     int zoom = 100;
 
-    internal static Bitmap LoadBitmap(string path, bool lowMemory = false)
+    // Only the open path asks for the wider set; batch steps, scanning and Writer pictures keep JPEG and PNG.
+    internal static Bitmap LoadBitmap(string path, bool lowMemory = false, bool viewing = false)
     {
         string full = Path.GetFullPath(path);
         var drive = new DriveInfo(Path.GetPathRoot(full));
@@ -39,9 +40,14 @@ internal sealed class ImageViewer : Panel
         using (var input = File.Open(full, FileMode.Open, FileAccess.Read, FileShare.Read)) {
             if (input.Length > 100L * 1024 * 1024) throw new IOException("ImageTooLarge");
             var frame = BitmapDecoder.Create(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand);
-            if (!(frame is JpegBitmapDecoder || frame is PngBitmapDecoder) || frame.Frames.Count != 1)
-                throw new IOException("UnsupportedImage");
+            bool common = frame is JpegBitmapDecoder || frame is PngBitmapDecoder;
+            bool icon = frame is IconBitmapDecoder;
+            bool other = frame is BmpBitmapDecoder || frame is GifBitmapDecoder || frame is TiffBitmapDecoder || icon;
+            if (!common && !(viewing && other)) throw new IOException("UnsupportedImage");
+            // An icon holds one picture in several sizes: show the largest. Anything else with several frames is refused, never cut to its first page.
+            if (!icon && frame.Frames.Count != 1) throw new IOException(common ? "UnsupportedImage" : "MultiFrameImage");
             var first = frame.Frames[0];
+            if (icon) foreach (var size in frame.Frames) if (size.PixelWidth * size.PixelHeight > first.PixelWidth * first.PixelHeight) first = size;
             if ((long)first.PixelWidth * first.PixelHeight > 24000000) throw new IOException("ImageTooLarge");
             if (lowMemory) {
                 var memory = OperationJournal.ReadMemory();
