@@ -42,7 +42,7 @@ if ($VerifiedPortable) {
     if (!(Test-Path "$app/runtime/program/soffice.exe") -or !(Test-Path "$app/runtime/LICENSE.html")) {
         throw 'Incomplete verified runtime'
     }
-    & "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work
+    & "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work -Cache $env:MODOCS_VCPKG_CACHE
     & "$PSScriptRoot/stage_controllers.ps1" -App $app -Repo $repo
     return
 }
@@ -62,5 +62,5 @@ $embeddedMsi = Join-Path "$app\runtime" (Split-Path $msi -Leaf)
 if (Test-Path $embeddedMsi) { Remove-Item -LiteralPath $embeddedMsi }
 if (!(Test-Path "$app\runtime\LICENSE.html")) { throw 'Missing upstream notices' }
 
-& "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work
+& "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work -Cache $env:MODOCS_VCPKG_CACHE
 & "$PSScriptRoot/stage_controllers.ps1" -App $app -Repo $repo

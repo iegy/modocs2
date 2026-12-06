@@ -1,59 +1,64 @@
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Work)
-# R14 Mo Scan: the local OCR engine. Tesseract (Apache-2.0) from the UB Mannheim
-# Windows build and the Arabic and English LSTM models from tessdata_best
-# (Apache-2.0), all pinned by SHA-256. Only the command-line engine and the
-# libraries it loads are shipped; training tools and other languages are not.
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Work, [string]$Cache)
+# R14 Mo Scan: the local OCR engine. Tesseract (Apache-2.0) is built from source
+# with vcpkg at a pinned release, statically linked against permissively
+# licensed libraries only (Leptonica, libjpeg-turbo, libpng, libtiff, zlib), so
+# MoDocs ships one tesseract.exe with no extra DLLs and every license text comes
+# from the build itself. The Arabic and English LSTM models come from
+# tessdata_best (Apache-2.0), pinned by SHA-256.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ocr = Join-Path $App 'runtime/ocr'
-$pins = @(
-    @{Name='tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Url='https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Hash='C885FFF6998E0608BA4BB8AB51436E1C6775C2BAFC2559A19B423E18678B60C9'},
+$vcpkgCommit = '9eec002df1cd109f8f104cd966a763daf9751489'  # vcpkg 2026.10.16
+$triplet = 'x64-windows-static-release'
+# No curl or libarchive in Tesseract and no optional image formats in Leptonica:
+# MoDocs passes PNG, JPEG, TIFF and BMP files and rendered pages only.
+$ports = 'tesseract[core]', 'leptonica[core]', 'tiff[core,jpeg,zip]', 'libjpeg-turbo[core]', 'libpng[core]', 'zlib'
+$shipped = 'leptonica', 'libjpeg-turbo', 'libpng', 'tesseract', 'tiff', 'zlib'
+$models = @(
     @{Name='ara.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/ara.traineddata'; Hash='AB9D157D8E38CA00E7E39C7D5363A5239E053F5B0DBDB3167DDE9D8124335896'},
     @{Name='eng.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata'; Hash='8280AED0782FE27257A68EA10FE7EF324CA0F8D85BD2FD145D1C2B560BCB66BA'}
 )
-$unpinned = @()
-foreach ($pin in $pins) {
-    $file = Join-Path $Work $pin.Name
-    curl.exe --fail --location --silent --show-error --max-time 300 --output $file $pin.Url
-    $digest = (Get-FileHash -LiteralPath $file).Hash
-    Write-Host "OCR input $($pin.Name) SHA-256 $digest ($((Get-Item $file).Length) bytes)"
-    if (!$pin.Hash) { $unpinned += $pin.Name } elseif ($digest -ne $pin.Hash) { throw "Unexpected $($pin.Name) digest" }
+foreach ($model in $models) {
+    $file = Join-Path $Work $model.Name
+    curl.exe --fail --location --silent --show-error --max-time 300 --output $file $model.Url
+    if ((Get-FileHash -LiteralPath $file).Hash -ne $model.Hash) { throw "Unexpected $($model.Name) digest" }
 }
-if ($unpinned.Count) { throw "OCR inputs are not pinned yet: $($unpinned -join ', '). Record the digests printed above." }
 
-$layout = Join-Path $Work 'tesseract-layout'
-7z x (Join-Path $Work $pins[0].Name) "-o$layout" -bso0 -bsp0
-$engine = @(Get-ChildItem $layout -Filter tesseract.exe -Recurse -File)
-if ($engine.Count -ne 1) { throw 'Unexpected Tesseract installer layout' }
-$root = $engine[0].Directory.FullName
-New-Item -ItemType Directory -Path "$ocr/tessdata", "$ocr/licenses" -Force | Out-Null
-# The installer also carries the training tools and their libraries (cairo,
-# pango, glib, ICU...). Ship only what tesseract.exe loads: follow the import
-# and delay-import tables of each PE file from the engine down.
+$vcpkg = Join-Path $Work 'vcpkg'
+git init --quiet $vcpkg
+git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg $vcpkgCommit
+git -C $vcpkg checkout --quiet FETCH_HEAD
+& "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics | Out-Null
+if ($Cache) {
+    New-Item -ItemType Directory -Path $Cache -Force | Out-Null
+    $env:VCPKG_BINARY_SOURCES = "clear;files,$Cache,readwrite"
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+& "$vcpkg/vcpkg.exe" install @ports --triplet $triplet --clean-after-build --no-print-usage
+Write-Host ("OCR engine built or restored in {0:N0} s" -f $clock.Elapsed.TotalSeconds)
+$installed = Join-Path $vcpkg "installed/$triplet"
+$present = @(Get-ChildItem "$installed/share" -Directory | Where-Object { Test-Path "$($_.FullName)/vcpkg.spdx.json" } |
+    ForEach-Object Name | Where-Object { $_ -notlike 'vcpkg-*' } | Sort-Object)
+if (Compare-Object $present $shipped) { throw "Unexpected libraries in the OCR build: $($present -join ', ')" }
+
+# The engine must be self-contained: it may import Windows system libraries only.
 function Get-PeImports([string]$Path) {
     $b = [IO.File]::ReadAllBytes($Path)
     $pe = [BitConverter]::ToInt32($b, 0x3C)
     $sections = [BitConverter]::ToUInt16($b, $pe + 6)
     $optional = $pe + 24
-    $magic = [BitConverter]::ToUInt16($b, $optional)
-    $dirs = $optional + $(if ($magic -eq 0x20b) { 112 } else { 96 })
+    $dirs = $optional + $(if ([BitConverter]::ToUInt16($b, $optional) -eq 0x20b) { 112 } else { 96 })
     $table = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
     $offset = {
         param([uint32]$rva)
         for ($i = 0; $i -lt $sections; $i++) {
             $s = $table + 40 * $i
-            $va = [BitConverter]::ToUInt32($b, $s + 12); $size = [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16))
+            $va = [BitConverter]::ToUInt32($b, $s + 12)
+            $size = [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16))
             if ($rva -ge $va -and $rva -lt $va + $size) { return [int]($rva - $va + [BitConverter]::ToUInt32($b, $s + 20)) }
         }
         return -1
     }
-    $name = {
-        param([uint32]$rva)
-        $at = & $offset $rva; if ($at -lt 0) { return $null }
-        $end = $at; while ($b[$end] -ne 0) { $end++ }
-        [Text.Encoding]::ASCII.GetString($b, $at, $end - $at)
-    }
-    $found = @()
     foreach ($entry in @(@{Dir = 1; Size = 20; Field = 12}, @{Dir = 13; Size = 32; Field = 4})) {
         $rva = [BitConverter]::ToUInt32($b, $dirs + 8 * $entry.Dir)
         if (!$rva) { continue }
@@ -61,33 +66,35 @@ function Get-PeImports([string]$Path) {
         while ($at -ge 0) {
             $nameRva = [BitConverter]::ToUInt32($b, $at + $entry.Field)
             if (!$nameRva) { break }
-            $found += & $name $nameRva
+            $start = & $offset $nameRva
+            $end = $start; while ($b[$end] -ne 0) { $end++ }
+            [Text.Encoding]::ASCII.GetString($b, $start, $end - $start)
             $at += $entry.Size
         }
     }
-    $found
 }
-$available = @{}
-Get-ChildItem $root -Filter '*.dll' -File | ForEach-Object { $available[$_.Name.ToLowerInvariant()] = $_.FullName }
-$needed = [Collections.Generic.HashSet[string]]::new()
-$queue = [Collections.Generic.Queue[string]]::new()
-$queue.Enqueue($engine[0].FullName)
-while ($queue.Count) {
-    foreach ($import in Get-PeImports $queue.Dequeue()) {
-        $key = $import.ToLowerInvariant()
-        if ($available.ContainsKey($key) -and $needed.Add($key)) { $queue.Enqueue($available[$key]) }
-    }
-}
-if (!($needed | Where-Object { $_ -like 'libtesseract*' })) { throw 'Tesseract library not found among the imports' }
-Copy-Item -LiteralPath $engine[0].FullName -Destination $ocr
-foreach ($key in $needed) { Copy-Item -LiteralPath $available[$key] -Destination $ocr }
-foreach ($model in 'ara', 'eng') { Copy-Item -LiteralPath (Join-Path $Work "$model.traineddata") -Destination "$ocr/tessdata" }
-Get-ChildItem $layout -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|AUTHORS)' -or $_.Directory.Name -match '^(doc|licenses?)$' } |
-    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path "$ocr/licenses" ($_.Directory.Name + '-' + $_.Name)) -Force }
+$engine = Join-Path $installed 'tools/tesseract/tesseract.exe'
+$imports = @(Get-PeImports $engine)
+# A build machine has the Visual C++ runtime in System32; a user's PC may not.
+$foreign = @($imports | Where-Object { $_ -match '^(vcruntime|msvcp|vcomp|concrt|api-ms-win-crt)' -or
+    !(Test-Path (Join-Path "$env:WINDIR\System32" $_)) -or (Test-Path (Join-Path $installed "bin/$_")) })
+if ($foreign.Count) { throw "tesseract.exe needs libraries MoDocs does not ship: $($foreign -join ', ')" }
+Write-Host ("OCR engine imports only Windows: " + ($imports -join ', '))
 
-if (!(Get-ChildItem "$ocr/licenses" -File)) { throw 'The Tesseract build shipped no license texts' }
-Write-Host ("OCR libraries: " + ((Get-ChildItem $ocr -Filter '*.dll' -File).Name -join ', '))
-Write-Host ("OCR license texts: " + ((Get-ChildItem "$ocr/licenses" -File).Name -join ', '))
+New-Item -ItemType Directory -Path "$ocr/tessdata", "$ocr/licenses" -Force | Out-Null
+Copy-Item -LiteralPath $engine -Destination $ocr
+foreach ($model in $models) { Copy-Item -LiteralPath (Join-Path $Work $model.Name) -Destination "$ocr/tessdata" }
+foreach ($port in $shipped) {
+    $copyright = Join-Path $installed "share/$port/copyright"
+    if (!(Test-Path $copyright)) { throw "Missing license text for $port" }
+    Copy-Item -LiteralPath $copyright -Destination "$ocr/licenses/$port.txt"
+}
+Copy-Item -LiteralPath "$PSScriptRoot/licenses/tessdata_best-LICENSE.txt" -Destination "$ocr/licenses/tessdata_best.txt"
+$versions = foreach ($port in $shipped) {
+    $spdx = Get-Content -Raw (Join-Path $installed "share/$port/vcpkg.spdx.json") | ConvertFrom-Json
+    "$port $(($spdx.packages | Where-Object name -eq $port | Select-Object -First 1).versionInfo)"
+}
+Write-Host ("OCR libraries: " + ($versions -join ', '))
 
 # Fail the build, not the user's first scan: the engine must start on a clean
 # machine with only the shipped files and read both bundled languages.
