@@ -32,7 +32,8 @@ internal sealed partial class Shell
 {
     static readonly string recipeStore = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoDocs", "Recipes");
-    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean", "pdf_text", "ocr" };
+    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean", "pdf_text", "ocr",
+        "archive_pack", "archive_convert" };
     bool stagesCleaned;
     int automationRuns;  // recipe runs in progress (window or unattended)
 
@@ -72,6 +73,10 @@ internal sealed partial class Shell
         Param("ocr", "languages", "choice", "Text language", 0, 0, new[] { "ara+eng", "ara", "eng" },
             new[] { "Arabic and English", "Arabic", "English" }),
         Param("ocr", "force", "flag", "Also recognize pages that already have text"),
+        Param("archive_pack", "kind", "choice", "Archive format", 0, 0, new[] { "zip", "7z", "tar.gz" }, new[] { "ZIP", "7Z", "TAR.GZ" }),
+        Param("archive_pack", "level", "number", "Compression level (0 only stores)", 0, 9),
+        Param("archive_convert", "kind", "choice", "Archive format", 0, 0, new[] { "zip", "7z", "tar.gz" }, new[] { "ZIP", "7Z", "TAR.GZ" }),
+        Param("archive_convert", "level", "number", "Compression level (0 only stores)", 0, 9),
     };
 
     static readonly Dictionary<string, object> automationDefaults = new Dictionary<string, object> {
@@ -79,7 +84,7 @@ internal sealed partial class Shell
         { "start", 1 }, { "step", 1 }, { "pad", 0 }, { "digits", "western" }, { "by", "type" }, { "max_width", 0 },
         { "max_height", 0 }, { "format", "keep" }, { "quality", 85 }, { "watermark", "" }, { "position", "end" },
         { "opacity", 40 }, { "metadata", false }, { "attachments", false }, { "javascript", false }, { "compress", false },
-        { "page_marks", false }, { "languages", "ara+eng" }, { "force", false },
+        { "page_marks", false }, { "languages", "ara+eng" }, { "force", false }, { "kind", "zip" }, { "level", 6 },
     };
 
     string OpLabel(string op) {
@@ -91,6 +96,8 @@ internal sealed partial class Shell
             case "pdf_clean": return L("Clean or compress PDFs");
             case "pdf_text": return L("Extract text from PDFs");
             case "ocr": return L("Make scans searchable (OCR)");
+            case "archive_pack": return L("Compress each file into an archive");
+            case "archive_convert": return L("Convert archives to another format");
             default: return op;
         }
     }
@@ -157,6 +164,7 @@ internal sealed partial class Shell
             case "image": return L("images");
             case "office": return L("Office files");
             case "pdf": return L("PDFs");
+            case "archive": return L("archives");
             default: return L("other files");
         }
     }
@@ -516,11 +524,17 @@ internal sealed partial class Shell
                 if (op == "office_pdf")
                     put(new Label { Text = L("DOCX, XLSX and PPTX files become PDF. Other files pass to the next step unchanged."),
                         AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 4, 3, 8) }, null);
+                if (op == "archive_pack")
+                    put(new Label { Text = L("Each file that is not an archive is stored in its own archive named after it. Archives pass to the next step unchanged."),
+                        AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 4, 3, 8) }, null);
+                if (op == "archive_convert")
+                    put(new Label { Text = L("ZIP, 7Z, TAR, GZ and RAR archives are rewritten in the chosen format with every entry. Password-protected, damaged or unsafe archives are left unchanged and reported. Other files pass to the next step unchanged."),
+                        AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 4, 3, 8) }, null);
                 // Optional rule: which files this step changes.
                 var when = Dict(step.ContainsKey("when") ? step["when"] : null);
                 put(new Label { Text = L("Apply to"), AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 12, 3, 4) }, null);
-                var type = BatchChoice("autoWhenType", new[] { "", "image", "office", "pdf", "other" },
-                    new[] { L("All files"), L("images"), L("Office files"), L("PDFs"), L("other files") }, L("File type"));
+                var type = BatchChoice("autoWhenType", new[] { "", "image", "office", "pdf", "archive", "other" },
+                    new[] { L("All files"), L("images"), L("Office files"), L("PDFs"), L("archives"), L("other files") }, L("File type"));
                 type.SelectedIndex = Math.Max(0, Array.IndexOf((string[])type.Tag, when.ContainsKey("type") ? (string)when["type"] : ""));
                 var contains = new TextBox { Name = "autoWhenName", Width = 220, AccessibleName = L("Name contains"), MaxLength = 200,
                     Text = when.ContainsKey("name_contains") ? (string)when["name_contains"] : "" };

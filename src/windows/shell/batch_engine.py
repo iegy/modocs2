@@ -816,6 +816,8 @@ class Runner:
                         self._ocr_one(item["source"], part, item["options"])
                     elif self.plan.get("ocr") is not None:
                         self._ocr_one(item["source"], part, self.plan["ocr"])
+                    elif item.get("action") in ("archive_pack", "archive_convert"):
+                        self._archive_one(item["source"], part, item["options"], item["action"] == "archive_convert")
                     elif item.get("action") == "text":
                         self._text_one(item["source"], part, item["options"])
                     elif self.plan.get("extract") is not None:
@@ -909,6 +911,46 @@ class Runner:
         with open(part, "rb+") as written:
             os.fsync(written.fileno())
         os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    def _archive_one(self, source, part, options, convert):
+        """One file into a new archive, or one archive into another format.
+        A conversion carries every entry over or refuses the archive: an
+        encrypted, damaged or unsafe archive is never converted with parts missing."""
+        import archive
+        import shutil
+        import tempfile
+        cancelled = self.cancel.is_set
+        kind, level = options["kind"], options["level"]
+        work = None
+        try:
+            if not convert:
+                archive.create(part, [{"source": source}], kind, level, cancelled=cancelled)
+                return
+            listing = archive.describe(source, cancelled=cancelled)
+            if listing["encrypted"]:
+                raise ItemRefused("Encrypted")
+            if not any(e["kind"] == "file" for e in listing["entries"]):
+                raise ItemRefused("EmptyArchive")
+            work = Path(tempfile.mkdtemp(prefix=".mo-convert-", dir=Path(part).parent))
+            done = archive.extract(source, work, cancelled=cancelled)
+            if done["skipped"]:
+                raise ItemRefused("UnsafeEntries")  # names or links that would be lost
+            top = sorted(Path(done["folder"]).iterdir(), key=lambda p: p.name)
+            archive.create(part, [{"source": str(p)} for p in top], kind, level, cancelled=cancelled)
+        except archive.ArchiveError as error:
+            code = str(error)
+            if code == "Cancelled":
+                raise BatchError("Cancelled") from None
+            if code == "NoSpace":
+                raise OSError(28, "No space left on device") from None
+            if code in ("PasswordNeeded", "WrongPassword", "EncryptionUnsupported"):
+                raise ItemRefused("Encrypted") from None
+            if code in ("NotAnArchive", "Damaged", "NotFound"):
+                raise ItemRefused("UnreadableArchive") from None
+            raise ItemRefused(code) from None
+        finally:
+            if work is not None:
+                shutil.rmtree(work, ignore_errors=True)
 
     def _text_one(self, source, part, options):
         import pypdfium2 as pdfium  # loads only for text runs

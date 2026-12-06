@@ -42,7 +42,14 @@ PR #8 merged once its Windows run was green. R15 starts with Mo Archive:
 - Windows run 47647392568 is fully green. Windows-only RichEdit rules found by trace and kept in code: create the window before assigning text; call `Recolor()` after every theme pass; run theme, attach and creation passes inside `TextView.Quiet()` and fix the baseline in `Ready()`, otherwise an untouched tab looks edited and closing it asks a question nobody can answer.
 - Office export: `OfficeQueue._export` repeats the export once when the engine process dies (found by the 100-document Automation scale run). Open: `export_service.py` still reports only `failed` without a reason.
 
-Next in R15: Mo Archive automation steps, EPUB/XPS reading, image formats, Mo Rescue.
+## R15 · Archive steps in Mo Automation (feature/r15-archive-steps)
+
+- `archive_pack` stores each non-archive file in its own ZIP, 7Z or TAR.GZ (`name.ext.zip`); `archive_convert` rewrites ZIP, 7Z, TAR, GZ and RAR archives in another format. Both are one file in, one file out, so they fit the copy plan; extraction to folders does not and is not offered as a step.
+- A conversion refuses (and reports) an archive that is encrypted, damaged, empty or has entries it would have to skip (unsafe names, links); nothing is converted with parts missing. The new archive is verified by `archive.create` before it is published. Recipes carry no passwords.
+- Files: `recipe.py` (type `archive`, ops, planning), `batch_engine.py` `_archive_one`, `AutomationTools.cs` (steps, `kind` and `level` parameters, hints), `BatchTools.cs` (refusal texts), Arabic strings in `WorkspaceText.cs`. The parameter is `kind`, not `format`, because the defaults table is shared with the image step.
+- Windows evidence pending: smoke `CheckAutomationArchive` in the `batch` phase.
+
+Next in R15: EPUB/XPS reading, image formats (TIFF, WebP), Mo Rescue.
 
 ## R11 and R12 · Mo PDF (merged)
 

@@ -148,6 +148,88 @@ class StepPlans(unittest.TestCase):
                                                         "\ufeffMoDocs PDF\r\nمرحبا بالعالم\r\n".encode()]))
         self.assertFalse((self.out / "doc.pdf").exists(), "the step turns the PDF into text")
 
+    def test_archive_steps_plan(self):
+        (self.root / "قديم.rar").write_bytes(b"x")
+        found = self.items(self.plan({"op": "archive_pack", "params": {"kind": "7z", "level": 9}}))
+        self.assertEqual(found["notes.txt"], ("notes.txt.7z", "archive_pack"))
+        self.assertEqual(found["تقرير.docx"], ("تقرير.docx.7z", "archive_pack"))
+        self.assertEqual(found["قديم.rar"], ("قديم.rar", "copy"), "an archive is not packed again")
+        found = self.items(self.plan({"op": "archive_convert", "params": {"kind": "zip"}}))
+        self.assertEqual(found["قديم.rar"], ("قديم.zip", "archive_convert"))
+        self.assertEqual(found["notes.txt"], ("notes.txt", "copy"))
+        for bad in ({"kind": "rar"}, {"level": 10}, {"kind": "gz"}):
+            with self.assertRaises(r.RecipeError):
+                r.validate({"steps": [{"op": "archive_pack", "params": bad}]})
+        self.assertEqual(r.file_type("a.RAR"), "archive")
+        self.assertEqual(r.preflight({"steps": [{"op": "archive_convert"}]}, {"office"})[0]["idle"], True)
+        self.assertEqual(r.preflight({"steps": [{"op": "archive_convert"}]}, {"archive", "pdf"})[0]["works_on"], ["archive"])
+
+    def run_plan(self, plan):
+        runner = be.Runner(plan, str(Path(self.tmp.name, "journal")), on_error="skip")
+        runner.start()
+        for _ in range(1500):
+            if runner.state not in ("ready", "running", "paused"):
+                break
+            time.sleep(0.01)
+        return runner
+
+    def test_archive_steps_run_in_the_worker_runner(self):
+        try:
+            import archive as ar
+            ar._lib()
+        except Exception:
+            if not os.environ.get("MODOCS_REQUIRE_ARCHIVE"):
+                self.skipTest("libarchive is not available")
+            raise
+        (self.root / "تقرير.docx").write_bytes(b"report" * 100)
+        runner = self.run_plan(self.plan({"op": "archive_pack", "params": {"kind": "zip", "level": 6}}))
+        self.assertEqual(runner.state, "done", runner.error)
+        packed = ar.describe(self.out / "تقرير.docx.zip")
+        self.assertEqual([e["name"] for e in packed["entries"]], ["تقرير.docx"])
+        self.assertEqual((self.root / "تقرير.docx").read_bytes(), b"report" * 100, "the original is untouched")
+        self.assertFalse((self.out / "تقرير.docx").exists(), "the step replaces the file with its archive")
+        self.assertFalse([p for p in self.out.rglob("*") if p.name.startswith(".")], "no private files are left")
+
+        sources = Path(self.tmp.name, "sources")
+        (sources / "tree" / "فرع").mkdir(parents=True)
+        (sources / "tree" / "فرع" / "ملف.txt").write_text("مرحبا", encoding="utf-8")
+        (sources / "tree" / "top.txt").write_text("top", encoding="utf-8")
+        ar.create(sources / "tree.7z", [{"source": sources / "tree"}], "7z")
+        converted = Path(self.tmp.name, "converted")
+        entries = be.sort_entries(be.scan(sources, False))
+        plan = r.step_plan([e for e in entries if e.name == "tree.7z"], str(sources),
+                           {"op": "archive_convert", "params": {"kind": "zip"}}, str(converted))
+        runner = self.run_plan(plan)
+        self.assertEqual(runner.state, "done", runner.error)
+        names = sorted(e["name"] for e in ar.describe(converted / "tree.zip")["entries"])
+        self.assertEqual(names, ["tree/", "tree/top.txt", "tree/فرع/", "tree/فرع/ملف.txt"])
+        self.assertTrue((sources / "tree.7z").exists(), "the original archive is untouched")
+        self.assertFalse([p for p in converted.rglob("*") if p.name.startswith(".")])
+
+    def test_archive_convert_refuses_what_it_cannot_carry_over_whole(self):
+        try:
+            import archive as ar
+            ar._lib()
+        except Exception:
+            if not os.environ.get("MODOCS_REQUIRE_ARCHIVE"):
+                self.skipTest("libarchive is not available")
+            raise
+        sources = Path(self.tmp.name, "refuse")
+        sources.mkdir()
+        (sources / "secret.txt").write_text("s", encoding="utf-8")
+        ar.create(sources / "locked.zip", [{"source": sources / "secret.txt"}], "zip", passphrase="pw")
+        (sources / "broken.zip").write_bytes(b"not an archive at all")
+        out = Path(self.tmp.name, "refuse-out")
+        plan = r.step_plan(be.sort_entries(be.scan(sources, False)), str(sources),
+                           {"op": "archive_convert", "params": {"kind": "7z"}}, str(out))
+        runner = self.run_plan(plan)
+        self.assertEqual(runner.state, "done")
+        outcomes = {Path(o["source"]).name: (o["outcome"], o["error"]) for o in runner.outcomes}
+        self.assertEqual(outcomes["locked.zip"], ("failed", "Encrypted"))
+        self.assertEqual(outcomes["broken.zip"], ("failed", "UnreadableArchive"))
+        self.assertEqual([p.name for p in out.rglob("*")], ["secret.txt"],
+                         "a refused archive leaves no output and no private file; the plain file passes unchanged")
+
     def test_converted_name_taken_by_passing_file_gets_suffix(self):
         (self.root / "b.png").write_bytes(b"y")
         found = self.items(self.plan({"op": "images", "params": {"format": "png"}, "when": {"name_contains": "b.jpg"}}))
