@@ -1709,7 +1709,7 @@ internal static class WorkspaceSmoke
         // Undo returns typing only: recoloring stays out of the history.
         view.Editor.Select(view.Editor.TextLength, 0);
         view.Editor.SelectedText = "إضافة";
-        Soft(tab.Dirty, "Typing marks the tab edited: revision=" + view.Revision + " settling=" + view.Settling + " len=" + view.Editor.TextLength);
+        Soft(tab.Dirty, "Typing marks the tab edited: revision=" + view.Revision + " len=" + view.Editor.TextLength);
         await Task.Delay(900);
         view.Editor.Undo();
         Soft(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n", "One undo removes the typed text: " + Esc(view.Editor.Text));

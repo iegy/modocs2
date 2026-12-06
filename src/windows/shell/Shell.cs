@@ -367,6 +367,7 @@ internal sealed partial class Shell : Form
                 if (path != null) Remember(path);
                 RefreshUI();
                 tab.TextView.Ready();
+                tab.TextView.Recolor();
                 tab.TextView.Editor.Focus();
                 return true;
             }

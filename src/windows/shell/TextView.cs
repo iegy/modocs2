@@ -15,6 +15,16 @@ internal sealed class MoRichText : RichTextBox
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string name);
     static readonly bool modern = LoadLibrary("msftedit.dll") != IntPtr.Zero;
 
+    // True while the window is being created: the text streamed in then
+    // raises TextChanged, which is not an edit.
+    internal bool Creating { get; private set; }
+
+    protected override void OnHandleCreated(EventArgs e) {
+        Creating = true;
+        try { base.OnHandleCreated(e); }
+        finally { Creating = false; }
+    }
+
     protected override CreateParams CreateParams {
         get {
             var parameters = base.CreateParams;
@@ -89,7 +99,7 @@ internal sealed class TextView : Panel
         string line = stage + ": len=" + Editor.TextLength + " handle=" + Editor.IsHandleCreated + " parent=" + (Editor.Parent != null) + " visible=" + Editor.Visible;
         lock (Trace) { if (Trace.Count < 200) Trace.Add(line); }
     }
-    bool rtl, loading, tomFailed, settling;
+    bool rtl, loading, tomFailed;
     int revision, savedRevision;
     string savedDigest;
     internal string Format { get; private set; }
@@ -97,7 +107,6 @@ internal sealed class TextView : Panel
     internal string Newline { get; private set; }
     internal bool MixedNewlines { get; private set; }
     internal int Revision { get { return revision; } }
-    internal bool Settling { get { return settling; } }
     internal bool Dirty { get { return revision != savedRevision; } }
     internal string StatusText { get { return position.Text; } }
     internal bool LiveColors { get { return tom != null && !tomFailed; } }
@@ -114,9 +123,9 @@ internal sealed class TextView : Panel
         WorkspaceText.AddCommand(bar, "Go to line…").Click += delegate { GoToLine(); };
         bar.Items.Add(new ToolStripSeparator());
         wrap = new ToolStripButton { Name = "textWrap", Tag = "Wrap lines", CheckOnClick = true };
-        wrap.CheckedChanged += delegate { Settle(); Editor.WordWrap = wrap.Checked; };
+        wrap.CheckedChanged += delegate { Editor.WordWrap = wrap.Checked; };
         direction = new ToolStripButton { Name = "textDirection", Tag = "Right to left", CheckOnClick = true };
-        direction.CheckedChanged += delegate { Settle(); Editor.RightToLeft = direction.Checked ? RightToLeft.Yes : RightToLeft.No; };
+        direction.CheckedChanged += delegate { Editor.RightToLeft = direction.Checked ? RightToLeft.Yes : RightToLeft.No; };
         bar.Items.Add(wrap);
         bar.Items.Add(direction);
         WorkspaceText.AddCommand(bar, "Zoom out").Click += delegate { Editor.ZoomFactor = Math.Max(0.5f, Editor.ZoomFactor - 0.1f); };
@@ -135,14 +144,13 @@ internal sealed class TextView : Panel
         BuildFind();
 
         Editor.TextChanged += delegate {
-            if (loading || settling) return;
+            if (loading || Editor.Creating) return;
             revision++;
             tab.Dirty = Dirty;
             recolor.Stop(); recolor.Start();
             refresh();
         };
         Editor.SelectionChanged += delegate { ShowPosition(); };
-        Editor.BackColorChanged += delegate { if (!loading) Colorize(true); };
         Editor.KeyDown += OnKeys;
         recolor.Tick += delegate { recolor.Stop(); Colorize(false); };
         Controls.Add(Editor);
@@ -150,23 +158,15 @@ internal sealed class TextView : Panel
         Controls.Add(bar);
         Editor.HandleCreated += delegate { Mark("handle created"); ConnectTom(); };
         Editor.HandleDestroyed += delegate { Mark("handle destroyed"); };
-        Settle();
         pending = content;
         Show(content, true);
         Mark("constructed");
         SetLanguage(arabic);
     }
 
-    // Creating or recreating the RichEdit handle (adding it to a window, or
-    // changing wrap or direction) streams the text in again and raises
-    // TextChanged. Those events are not edits: ignore them until the work
-    // already queued on the UI thread has run.
-    void Settle() {
-        settling = true;
-        var context = System.Threading.SynchronizationContext.Current;
-        if (context == null) { settling = false; return; }
-        context.Post(delegate { settling = false; }, null);
-    }
+    // The theme sets the control's text color, which paints over every run;
+    // the shell calls this after each theme pass.
+    internal void Recolor() { Colorize(true); }
 
     // Called once the view is parented and visible. The text is loaded
     // before the RichEdit window exists; if that did not survive handle
@@ -301,6 +301,9 @@ internal sealed class TextView : Panel
     }
 
     void Show(TextContent content, bool first) {
+        // Text assigned before the window exists did not survive creation on
+        // Windows; make the window first.
+        if (!Editor.IsHandleCreated) { IntPtr created = Editor.Handle; }
         loading = true;
         try {
             EncodingKey = content.EncodingKey;
@@ -318,7 +321,6 @@ internal sealed class TextView : Panel
             revision = savedRevision = 0;
             tab.Dirty = false;
         } finally { loading = false; }
-        Settle();
         if (!first) BuildMenus();
         ShowPosition();
     }
