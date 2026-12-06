@@ -242,7 +242,7 @@ jobs:
   r13-batch:
     needs: [inputs, package]
     if: >-
-      always() && !cancelled() && startsWith(github.head_ref, 'feature/r13-') &&
+      always() && !cancelled() && (startsWith(github.head_ref, 'feature/r13-') || startsWith(github.head_ref, 'feature/r14-')) &&
       needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
     permissions:
       actions: read
