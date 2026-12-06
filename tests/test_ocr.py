@@ -102,14 +102,53 @@ class Options(unittest.TestCase):
         self.assertEqual([step["idle"] for step in report], [False, False], "OCR turns images into PDFs")
 
 
+def system_tessdata():
+    import subprocess
+    listed = subprocess.run([shutil.which("tesseract"), "--list-langs"], capture_output=True, text=True).stdout
+    return Path(re.search(r'"(.+?)"', listed).group(1))
+
+
 @unittest.skipUnless(READY, "Tesseract with Arabic and English data, pikepdf and pypdfium2 are needed")
 class Recognition(unittest.TestCase):
+    # The same tessdata MoDocs ships on Windows: the two models and pdf.ttf, no
+    # configs folder, so the pipeline cannot lean on files the package lacks.
+    @classmethod
+    def setUpClass(cls):
+        cls.data = tempfile.TemporaryDirectory()
+        source = system_tessdata()
+        for name in ("ara.traineddata", "eng.traineddata", "pdf.ttf"):
+            shutil.copy(source / name, Path(cls.data.name, name))
+        cls.saved = {key: os.environ.get(key) for key in ("MODOCS_TESSERACT", "MODOCS_TESSDATA")}
+        os.environ["MODOCS_TESSERACT"] = shutil.which("tesseract")
+        os.environ["MODOCS_TESSDATA"] = cls.data.name
+
+    @classmethod
+    def tearDownClass(cls):
+        for key, value in cls.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        cls.data.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = Path(self.tmp.name)
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_shipped_tessdata_is_complete(self):
+        self.assertEqual(sorted(p.name for p in Path(self.data.name).iterdir()), ["ara.traineddata", "eng.traineddata", "pdf.ttf"])
+        font = Path(self.data.name, "pdf.ttf")
+        kept = font.read_bytes()
+        font.unlink()
+        try:
+            with self.assertRaises(ocr.OcrError) as raised:
+                ocr.engine()
+            self.assertEqual(str(raised.exception), "OcrMissing")
+        finally:
+            font.write_bytes(kept)
 
     def test_scanned_pdfs_get_a_text_layer_over_unchanged_pages(self):
         for name in ("scan.pdf", "scan-rotated.pdf"):

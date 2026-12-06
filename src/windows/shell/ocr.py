@@ -40,7 +40,8 @@ def engine():
             exe = shutil.which("tesseract")
     if not exe or not Path(exe).is_file():
         raise OcrError("OcrMissing")
-    if data and not all(Path(data, lang + ".traineddata").is_file() for lang in LANGUAGES):
+    # pdf.ttf is the glyphless font Tesseract's PDF output needs.
+    if data and not all(Path(data, name).is_file() for name in [lang + ".traineddata" for lang in LANGUAGES] + ["pdf.ttf"]):
         raise OcrError("OcrMissing")
     return exe, data
 
@@ -53,13 +54,20 @@ def languages(choice):
     return "+".join(sorted(parts, key=LANGUAGES.index))
 
 
+# Output formats are switched on by parameter, not by Tesseract's named config
+# files: MoDocs ships no tessdata/configs, and Tesseract ignores a config it
+# cannot open and still exits 0.
+OUTPUTS = {"pdf": "tessedit_create_pdf", "tsv": "tessedit_create_tsv", "txt": "tessedit_create_txt"}
+
+
 def run(image, base, langs, outputs, cancelled=None, timeout=PAGE_SECONDS):
-    """Recognize one image file into base.pdf and/or base.txt."""
+    """Recognize one image file into base.<output> for each requested output."""
     exe, data = engine()
     args = [exe, str(image), str(base), "-l", langs, "--psm", "3", "--dpi", str(DPI)]
     if data:
         args += ["--tessdata-dir", data]
-    args += list(outputs)
+    for output in outputs:
+        args += ["-c", OUTPUTS[output] + "=1"]
     env = {key: value for key, value in os.environ.items() if key.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}
     env["OMP_THREAD_LIMIT"] = "1"
     flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
@@ -81,7 +89,7 @@ def run(image, base, langs, outputs, cancelled=None, timeout=PAGE_SECONDS):
         if process.poll() is None:
             process.kill()
             process.wait()
-    if process.returncode != 0:
+    if process.returncode != 0 or not all(Path("%s.%s" % (base, output)).is_file() for output in outputs):
         raise OcrError("OcrFailed")
     return err
 

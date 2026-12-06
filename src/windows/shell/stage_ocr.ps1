@@ -19,7 +19,9 @@ $ports = 'tesseract[core]', 'leptonica[core]', 'tiff[core,jpeg,zip]', 'libjpeg-t
 $shipped = 'leptonica', 'libjpeg-turbo', 'libpng', 'libspng', 'tesseract', 'tiff', 'zlib'
 $models = @(
     @{Name='ara.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/ara.traineddata'; Hash='AB9D157D8E38CA00E7E39C7D5363A5239E053F5B0DBDB3167DDE9D8124335896'},
-    @{Name='eng.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata'; Hash='8280AED0782FE27257A68EA10FE7EF324CA0F8D85BD2FD145D1C2B560BCB66BA'}
+    @{Name='eng.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata'; Hash='8280AED0782FE27257A68EA10FE7EF324CA0F8D85BD2FD145D1C2B560BCB66BA'},
+    # The glyphless font Tesseract's own PDF output needs, from its 5.5.3 source.
+    @{Name='pdf.ttf'; Url='https://github.com/tesseract-ocr/tesseract/raw/5.5.3/tessdata/pdf.ttf'; Hash='C7845420925A23D88ED830A63957B8AF85A66A8DAF8D9FC90E843673B2EF1A59'}
 )
 foreach ($model in $models) {
     $file = Join-Path $Work $model.Name
