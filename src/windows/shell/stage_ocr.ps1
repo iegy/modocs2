@@ -7,9 +7,9 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ocr = Join-Path $App 'runtime/ocr'
 $pins = @(
-    @{Name='tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Url='https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Hash=''},
-    @{Name='ara.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/ara.traineddata'; Hash=''},
-    @{Name='eng.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata'; Hash=''}
+    @{Name='tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Url='https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe'; Hash='C885FFF6998E0608BA4BB8AB51436E1C6775C2BAFC2559A19B423E18678B60C9'},
+    @{Name='ara.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/ara.traineddata'; Hash='AB9D157D8E38CA00E7E39C7D5363A5239E053F5B0DBDB3167DDE9D8124335896'},
+    @{Name='eng.traineddata'; Url='https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata'; Hash='8280AED0782FE27257A68EA10FE7EF324CA0F8D85BD2FD145D1C2B560BCB66BA'}
 )
 $unpinned = @()
 foreach ($pin in $pins) {
