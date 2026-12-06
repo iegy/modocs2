@@ -26,7 +26,10 @@ TYPES = {
     "image": {".jpg", ".jpeg", ".png"},
     "office": {".docx", ".xlsx", ".pptx"},
     "pdf": {".pdf"},
+    "archive": {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"},
 }
+ARCHIVE_EXTENSIONS = {"zip": ".zip", "7z": ".7z", "tar.gz": ".tar.gz"}
+ARCHIVE_PARAMS = {"kind": (tuple(ARCHIVE_EXTENSIONS), "zip"), "level": (int, 6, 0, 9)}
 
 # op: (accepted file types or None for any, {input type: output type}, parameter schema)
 OPERATIONS = {
@@ -45,8 +48,11 @@ OPERATIONS = {
     "pdf_text": ({"pdf"}, {"pdf": "other"}, {"page_marks": (bool, False)}),
     "ocr": ({"image", "pdf"}, {"image": "pdf"}, {"languages": (("ara+eng", "ara", "eng"), "ara+eng"),
                                                   "force": (bool, False)}),
+    "archive_pack": ({"image", "office", "pdf", "other"}, {"image": "archive", "office": "archive", "pdf": "archive",
+                                                           "other": "archive"}, ARCHIVE_PARAMS),
+    "archive_convert": ({"archive"}, {}, ARCHIVE_PARAMS),
 }
-WHEN = {"type": (("image", "office", "pdf", "other"), None), "larger_than_kb": (int, None, 0, 10 ** 9),
+WHEN = {"type": (("image", "office", "pdf", "archive", "other"), None), "larger_than_kb": (int, None, 0, 10 ** 9),
         "name_contains": (str, None), "negate": (bool, False)}
 
 
@@ -399,6 +405,14 @@ def assist(text):
 EXTERNAL = ("image", "office")  # produced by the shell, not the worker
 
 
+def archive_stem(name):
+    """The name without its archive suffix, so x.tar.gz becomes x."""
+    for suffix in (".tar.gz", ".tgz", ".zip", ".7z", ".rar", ".tar", ".gz"):
+        if name.lower().endswith(suffix) and len(name) > len(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
 def rename_rules(params):
     return {"template": params["template"], "prefix": params["prefix"], "suffix": params["suffix"],
             "find": params["find"], "replace": params["replace"], "case": params["case"],
@@ -438,6 +452,11 @@ def step_plan(entries, root, step, destination, collision="suffix", labels=None)
         elif chosen and op == "pdf_text":
             item.update(target=str(folder / (entry.stem + ".txt")), action="text",
                         options={"page_marks": params["page_marks"]})
+        elif chosen and op in ("archive_pack", "archive_convert"):
+            extension = ARCHIVE_EXTENSIONS[params["kind"]]
+            name = entry.name if op == "archive_pack" else archive_stem(entry.name)
+            item.update(target=str(folder / (name + extension)), action=op,
+                        options={"kind": params["kind"], "level": params["level"]})
         elif chosen and op == "pdf_clean":
             options = {key: params[key] for key in ("compress", "metadata", "attachments", "javascript")}
             if any(options.values()):

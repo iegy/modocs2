@@ -64,6 +64,16 @@ internal sealed partial class Shell
             case "BadLanguage": return L("Choose Arabic, English or both.");
             case "NothingToDo": return L("Choose at least one option.");
             case "ConversionRunsInShell": return L("Preview again before running.");
+            case "Encrypted": return L("Password-protected archives are left unchanged.");
+            case "UnreadableArchive": return L("The archive could not be read.");
+            case "EmptyArchive": return L("The archive has no files.");
+            case "UnsafeEntries": return L("The archive has names or links that cannot be carried over safely, so it was left unchanged.");
+            case "BadName": return L("The file name cannot be stored safely in an archive.");
+            case "ArchiveLibraryMissing": return L("The archive component is missing. Reinstall MoDocs.");
+            case "TooManyEntries": return L("The archive has more than 100,000 entries.");
+            case "TooExpanded": return L("Stopped: the archive expands far beyond its size, which is how archive bombs work.");
+            case "TooLarge": return L("Stopped: the extracted files would be too large.");
+            case "VerifyFailed": return L("The new archive did not read back correctly, so the original was kept.");
             case "LocalImageRequired": case "RedirectedImage": case "UnsupportedImagePath": return L("Only images on a local drive are supported.");
             default: return L("The batch could not be completed.") + " (" + code + ")";
         }

@@ -96,6 +96,11 @@ internal static class GuiSmoke
         using(var image=new Bitmap(shell.Width,shell.Height))
         using(var g=Graphics.FromImage(image)) {g.CopyFromScreen(shell.Location,Point.Empty,image.Size);image.Save(path);}
     }
+    // Failure messages show every non-ASCII character as its code point, so a
+    // lost keystroke is visible in the log.
+    static string Escaped(string text) {
+        return String.Concat(text.Select(c=>c>=32 && c<127 ? c.ToString() : "\\u"+((int)c).ToString("x4")));
+    }
     static string DocumentText(string path) {
         using(var zip=ZipFile.OpenRead(path))
         using(var xml=zip.GetEntry("word/document.xml").Open())
@@ -212,7 +217,7 @@ internal static class GuiSmoke
         Require(await shell.SaveDocument(tab,marked),"Save Arabic marks");
         string original=DocumentText(marked);
         foreach(char mark in "ًٌٍَُِّْٰ") Require(original.Contains(mark),"Missing mark in OOXML");
-        Require(original.Contains("q\u0301") && original.Contains("Keep بَ"),"Mixed text or outside mark changed");
+        Require(original.Contains("q\u0301") && original.Contains("Keep بَ"),"Mixed text or outside mark changed: saved "+Escaped(original));
         Console.WriteLine("Marked OOXML verified; closing marked document");
         Require(await shell.CloseDocument(tab),"Close marked document");
         Console.WriteLine("Reopening marked document");

@@ -36,10 +36,16 @@ internal static class WorkspaceSmoke
     // dialogs. SendWait on this STA can wait inside the modal it just opened.
     static void Key(Keys key, bool control = false, bool shift = false)
     {
+        // A person holds a modifier for tens of milliseconds. Released in the
+        // same instant, the engine sometimes read Down without Shift and a
+        // three-row selection collapsed to one cell on CI.
+        bool modified = control || shift;
         if (control) keybd_event((byte)Keys.ControlKey, 0, 0, UIntPtr.Zero);
         if (shift) keybd_event((byte)Keys.ShiftKey, 0, 0, UIntPtr.Zero);
+        if (modified) System.Threading.Thread.Sleep(20);
         keybd_event((byte)key, 0, 0, UIntPtr.Zero);
         keybd_event((byte)key, 0, 2, UIntPtr.Zero);
+        if (modified) System.Threading.Thread.Sleep(20);
         if (shift) keybd_event((byte)Keys.ShiftKey, 0, 2, UIntPtr.Zero);
         if (control) keybd_event((byte)Keys.ControlKey, 0, 2, UIntPtr.Zero);
     }
@@ -2070,6 +2076,63 @@ internal static class WorkspaceSmoke
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoAutomation"] == null, "Close Mo Automation");
         Console.WriteLine("PASS Mo Automation: assistant refused and asked, built Arabic steps, builder rule and reorder, recipe saved, chain published resized, numbered and cleaned copies, weekly task and folder watch took only the new file");
+    }
+
+    // R15: the archive steps of Mo Automation on the real archive.dll.
+    static async Task CheckAutomationArchive(Shell shell, string evidence) {
+        string root = Path.Combine(evidence, "archive-steps-source"), output = Path.Combine(evidence, "archive-steps-result");
+        Directory.CreateDirectory(root);
+        var utf8 = new System.Text.UTF8Encoding(false);
+        File.WriteAllText(Path.Combine(root, "ملاحظات.txt"), "مرحبا بالعالم", utf8);
+        using (var zip = ZipFile.Open(Path.Combine(root, "old.zip"), ZipArchiveMode.Create)) {
+            foreach (string entry in new[] { "docs/a.txt", "b.txt" })
+                using (var writer = new StreamWriter(zip.CreateEntry(entry).Open(), utf8)) writer.Write("alpha " + entry);
+        }
+        var originals = Directory.GetFiles(root).ToDictionary(f => f, File.ReadAllBytes);
+
+        var home = Children(shell).OfType<Button>().Single(b => b.Name == "moAutomation");
+        shell.BeginInvoke((Action)home.PerformClick);
+        await Wait(() => Application.OpenForms["MoAutomation"] != null, "Open Mo Automation for the archive steps");
+        var box = Application.OpenForms["MoAutomation"];
+        Func<string, Control> named = name => box.Controls.Find(name, true).Single();
+        var summary = (Label)named("autoSummary");
+        var list = (ListBox)named("autoSteps");
+        var run = (Button)named("autoRun");
+        ((ComboBox)named("autoAddOp")).SelectedIndex = 8;
+        ((Button)named("autoAdd")).PerformClick();
+        await Wait(() => list.Items.Count == 1 && box.Controls.Find("autoParam_kind", true).Length == 1, "Archive conversion step editor");
+        ((ComboBox)named("autoParam_kind")).SelectedIndex = 1;
+        ((ComboBox)named("autoAddOp")).SelectedIndex = 7;
+        ((Button)named("autoAdd")).PerformClick();
+        await Wait(() => list.Items.Count == 2 && list.SelectedIndex == 1 && box.Controls.Find("autoParam_kind", true).Length == 1, "Archive pack step editor");
+        Require(((ComboBox)named("autoParam_kind")).SelectedIndex == 0 && ((NumericUpDown)named("autoParam_level")).Value == 6,
+            "Pack defaults to ZIP at level 6");
+        Require(list.Items[0].ToString().Contains("7Z"), "The conversion step shows its format: " + list.Items[0]);
+        named("autoSource").Text = root;
+        named("autoDestination").Text = output;
+        run.PerformClick();
+        await Wait(() => !run.Enabled, "Archive recipe started");
+        await Wait(() => run.Enabled && !named("autoProgress").Visible, "Archive recipe finished: " + summary.Text, 120000);
+        Require(summary.Text == String.Format(WorkspaceText.Get("Recipe finished: {0} files in the destination, {1} failed.", false), 2, 0) ||
+            summary.Text == String.Format(WorkspaceText.Get("Recipe finished: {0} files in the destination, {1} failed.", true), 2, 0),
+            "Archive recipe result: " + summary.Text);
+        var made = Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Require(made.SequenceEqual(new[] { "old.7z", "ملاحظات.txt.zip" }), "Archive results: " + String.Join(", ", made));
+        byte[] seven = File.ReadAllBytes(Path.Combine(output, "old.7z"));
+        Require(seven.Length > 32 && seven[0] == 0x37 && seven[1] == 0x7A && seven[2] == 0xBC && seven[3] == 0xAF && seven[4] == 0x27 && seven[5] == 0x1C,
+            "The converted archive is a 7Z file");
+        using (var zip = ZipFile.OpenRead(Path.Combine(output, "ملاحظات.txt.zip"))) {
+            Require(zip.Entries.Count == 1 && zip.Entries[0].FullName == "ملاحظات.txt", "The packed archive keeps the Arabic name: " +
+                String.Join(", ", zip.Entries.Select(e => e.FullName)));
+            using (var reader = new StreamReader(zip.Entries[0].Open(), utf8)) Require(reader.ReadToEnd() == "مرحبا بالعالم", "The packed file reads back");
+        }
+        Require(originals.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) && Directory.GetFiles(root).Length == 2,
+            "Archive step originals unchanged");
+        Require(!Directory.GetFileSystemEntries(output, ".*").Any() && !Directory.GetFileSystemEntries(root, ".*").Any(),
+            "No private archive files are left behind");
+        ((Button)named("cancel")).PerformClick();
+        await Wait(() => Application.OpenForms["MoAutomation"] == null, "Close Mo Automation after the archive steps");
+        Console.WriteLine("PASS Mo Automation archive steps: a ZIP converted to 7Z and a file packed into a ZIP with its Arabic name, originals untouched, no private files left");
     }
 
     // R13 measurement: a three-step recipe over 100 Office documents with
@@ -4470,6 +4533,7 @@ internal static class WorkspaceSmoke
                     await CheckScan(shell,args[1],args[2]);
                     await CheckArchive(shell,args[1],args[2]);
                     await CheckText(shell,args[1]);
+                    await CheckAutomationArchive(shell,args[1]);
                 }
                 else if (args[0]=="automation-scale") await CheckAutomationScale(shell,args[1],args[2]);
                 else if (args[0]=="language-en" || args[0]=="language-ar")

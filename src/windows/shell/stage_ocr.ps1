@@ -25,7 +25,7 @@ $models = @(
 )
 foreach ($model in $models) {
     $file = Join-Path $Work $model.Name
-    curl.exe --fail --location --silent --show-error --max-time 300 --output $file $model.Url
+    curl.exe --fail --location --silent --show-error --retry 4 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 300 --output $file $model.Url
     if ((Get-FileHash -LiteralPath $file).Hash -ne $model.Hash) { throw "Unexpected $($model.Name) digest" }
 }
 
