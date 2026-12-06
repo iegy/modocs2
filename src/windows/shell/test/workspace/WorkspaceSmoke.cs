@@ -1398,9 +1398,83 @@ internal static class WorkspaceSmoke
             System.Text.Encoding.UTF8.GetString(extracted, 3, extracted.Length - 3) == "--- 1 ---\r\nMoDocs PDF\r\nمرحبا بالعالم\r\n",
             "Logical bilingual text with a page mark: " + System.Text.Encoding.UTF8.GetString(extracted));
         Require(File.ReadAllBytes(Path.Combine(readings, "مرحبا.pdf")).SequenceEqual(File.ReadAllBytes(bilingual)), "PDF original unchanged");
+
+        // R14 OCR with the bundled engine: scans and photos become searchable PDFs,
+        // then their text is read back and compared with what was printed.
+        string ocrFixtures = Path.GetFullPath(Path.Combine(fixtures, "..", "ocr"));
+        string scans = Path.Combine(evidence, "batch-scans"), searchable = Path.Combine(evidence, "batch-searchable"),
+            recognized = Path.Combine(evidence, "batch-recognized");
+        Directory.CreateDirectory(scans);
+        var scanNames = new[] { "scan.pdf", "scan-rotated.pdf", "clean.png", "degraded.png" };
+        foreach (var name in scanNames) File.Copy(Path.Combine(ocrFixtures, name), Path.Combine(scans, name));
+        var scanOriginals = scanNames.ToDictionary(n => n, n => File.ReadAllBytes(Path.Combine(scans, n)));
+        ((ComboBox)named("batchOperation")).SelectedIndex = 7;
+        Require(named("batchOcrLanguages").Visible && named("batchOcrForce").Visible && !named("batchPageMarks").Visible &&
+            !named("batchInPlace").Enabled, "OCR options");
+        named("batchSource").Text = scans;
+        named("batchDestination").Text = searchable;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview OCR: " + summary.Text);
+        Require(preview.VirtualListSize == 4, "Four scans planned: " + summary.Text);
+        var ocrClock = Stopwatch.StartNew();
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(searchable), "OCR started");
+        await waitIdle();
+        ocrClock.Stop();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 4, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 4, 0), "OCR result: " + summary.Text);
+        Require(new HashSet<string>(Directory.GetFiles(searchable).Select(Path.GetFileName)).SetEquals(
+            new[] { "scan.pdf", "scan-rotated.pdf", "clean.pdf", "degraded.pdf" }), "Searchable copies");
+        foreach (var name in scanNames)
+            Require(File.ReadAllBytes(Path.Combine(scans, name)).SequenceEqual(scanOriginals[name]), "Scan original unchanged: " + name);
+
+        ((ComboBox)named("batchOperation")).SelectedIndex = 6;
+        ((CheckBox)named("batchPageMarks")).Checked = false;
+        named("batchSource").Text = searchable;
+        named("batchDestination").Text = recognized;
+        plan.PerformClick();
+        await Wait(() => run.Enabled, "Preview recognized text: " + summary.Text);
+        run.PerformClick();
+        await Wait(() => !plan.Enabled || Directory.Exists(recognized), "Reading recognized text");
+        await waitIdle();
+        Require(summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", false), 4, 0) ||
+            summary.Text == String.Format(text("Finished: {0} files done, {1} failed.", true), 4, 0), "Recognized text result: " + summary.Text);
+        var truth = OcrLines(File.ReadAllText(Path.Combine(ocrFixtures, "truth.txt"), System.Text.Encoding.UTF8));
+        var rates = new Dictionary<string, double>();
+        foreach (var name in new[] { "scan", "scan-rotated", "clean", "degraded" }) {
+            var found = OcrLines(File.ReadAllText(Path.Combine(recognized, name + ".txt"), System.Text.Encoding.UTF8));
+            int errors = truth.Sum(line => found.Select(other => EditDistance(line, other)).Concat(new[] { line.Length }).Min());
+            rates[name] = Math.Round((double)errors / truth.Sum(line => line.Length), 3);
+        }
+        File.WriteAllText(Path.Combine(evidence, "ocr-metrics.json"), "{" + String.Join(", ",
+            rates.Select(r => String.Format(System.Globalization.CultureInfo.InvariantCulture, "\"{0}\": {{\"cer\": {1}}}", r.Key, r.Value))) +
+            String.Format(System.Globalization.CultureInfo.InvariantCulture, ", \"seconds\": {0:F1}, \"files\": 4", ocrClock.Elapsed.TotalSeconds) + "}");
+        Console.WriteLine("OCR metrics " + File.ReadAllText(Path.Combine(evidence, "ocr-metrics.json")));
+        Require(rates["scan"] < 0.25 && rates["scan-rotated"] < 0.25 && rates["clean"] < 0.25 && rates["degraded"] < 0.45,
+            "OCR accuracy within limits: " + String.Join(", ", rates.Select(r => r.Key + "=" + r.Value)));
         ((Button)named("cancel")).PerformClick();
         await Wait(() => Application.OpenForms["MoBatch"] == null, "Close Mo Batch");
-        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order");
+        Console.WriteLine("PASS Mo Batch: Arabic-numbered copies, in-place organize undone byte for byte, duplicates found, image copies converted, Office files to PDF, PDFs cleaned, text extracted in reading order, scans made searchable and read back");
+    }
+
+    static List<string> OcrLines(string value) {
+        value = System.Text.RegularExpressions.Regex.Replace(value, "[\u200E\u200F\u202A-\u202E\uFEFF]", "");
+        return value.Split('\n').Select(l => String.Join(" ", l.Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries)))
+            .Where(l => l.Length > 0).ToList();
+    }
+
+    static int EditDistance(string a, string b) {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++) {
+            int previous = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.Length; j++) {
+                int kept = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), previous + (a[i - 1] == b[j - 1] ? 0 : 1));
+                previous = kept;
+            }
+        }
+        return row[b.Length];
     }
 
     // R13 Mo Automation: the rule-based assistant builds steps from an Arabic

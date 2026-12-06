@@ -47,3 +47,11 @@ Fonts that MoDocs embeds for watermarks, page numbers and searchable redaction
 text are reduced to the glyphs actually used with the unmodified fontTools 4.69.1
 wheel (MIT). Its license is under controller/fonttools-4.69.1.dist-info/licenses.
 Source: https://github.com/fonttools/fonttools
+
+Text recognition (OCR) runs locally with the unmodified Tesseract 5.4.0 engine
+(Apache-2.0) from the UB Mannheim Windows build, with the Arabic and English models
+from tessdata_best 4.1.0 (Apache-2.0). Only tesseract.exe and the libraries shipped
+beside it in that build are included, under runtime/ocr; their license texts as
+distributed upstream are under runtime/ocr/licenses.
+Sources: https://github.com/tesseract-ocr/tesseract,
+https://github.com/UB-Mannheim/tesseract and https://github.com/tesseract-ocr/tessdata_best

@@ -57,6 +57,11 @@ internal sealed partial class Shell
             case "CopyingNotAllowed": return L("The PDF's author does not allow copying its text.");
             case "TooManyPages": return L("PDFs with more than 5,000 pages are not processed in batches.");
             case "TextTooLarge": return L("The text is too long for one file.");
+            case "OcrMissing": return L("The text recognition engine is missing from this copy of MoDocs. Reinstall MoDocs.");
+            case "OcrFailed": return L("Text recognition could not read this file.");
+            case "OcrTimedOut": return L("Text recognition took too long on one page and was stopped.");
+            case "PageTooLarge": return L("A page is too large to recognize.");
+            case "BadLanguage": return L("Choose Arabic, English or both.");
             case "NothingToDo": return L("Choose at least one option.");
             case "ConversionRunsInShell": return L("Preview again before running.");
             case "LocalImageRequired": case "RedirectedImage": case "UnsupportedImagePath": return L("Only images on a local drive are supported.");
@@ -162,9 +167,10 @@ internal sealed partial class Shell
             row(caption(L("Only files matching")), include, caption(L("Skip files matching")), exclude);
             row(null, recursive, null, null);
 
-            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images", "documents", "pdfs", "texts" },
+            var operation = BatchChoice("batchOperation", new[] { "rename", "organize", "duplicates", "images", "documents", "pdfs", "texts", "scans" },
                 new[] { L("Rename files"), L("Organize into folders"), L("Find duplicate files"), L("Convert images"),
-                    L("Office files to PDF"), L("Clean or compress PDFs"), L("Extract text from PDFs") }, L("Operation"));
+                    L("Office files to PDF"), L("Clean or compress PDFs"), L("Extract text from PDFs"),
+                    L("Make scans searchable (OCR)") }, L("Operation"));
             var sort = BatchChoice("batchSort", new[] { "name", "date", "size", "type" },
                 new[] { L("Name"), L("Date modified"), L("Size"), L("Type") }, L("Order"));
             var descending = new CheckBox { Name = "batchDescending", Text = L("Descending"), AutoSize = true };
@@ -243,6 +249,16 @@ internal sealed partial class Shell
             row(null, textNote, null, null);
             var textRows = new Control[] { pageMarks, textNote };
 
+            var ocrLanguages = BatchChoice("batchOcrLanguages", new[] { "ara+eng", "ara", "eng" },
+                new[] { L("Arabic and English"), L("Arabic"), L("English") }, L("Text language"));
+            var ocrForce = new CheckBox { Name = "batchOcrForce", Text = L("Also recognize pages that already have text"), AutoSize = true };
+            var ocrNote = new Label { Text = L("Recognition runs on this computer. Each scan or photo becomes a PDF with selectable, searchable text over the unchanged page. Results are not perfect; check important text."),
+                AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 6, 3, 3) };
+            var ocrCaption = caption(L("Text language"));
+            row(ocrCaption, ocrLanguages, null, ocrForce);
+            row(null, ocrNote, null, null);
+            var ocrRows = new Control[] { ocrCaption, ocrLanguages, ocrForce, ocrNote };
+
             var copy = new RadioButton { Name = "batchCopy", Text = L("Copy results to another folder"), AutoSize = true, Checked = true };
             var inPlace = new RadioButton { Name = "batchInPlace", Text = L("Rename or move the original files"), AutoSize = true };
             var destination = field("batchDestination", L("Destination folder"));
@@ -297,9 +313,10 @@ internal sealed partial class Shell
 
             Action refresh = delegate {
                 string kind = BatchKey(operation);
-                bool converting = kind == "images" || kind == "documents" || kind == "pdfs" || kind == "texts";
+                bool converting = kind == "images" || kind == "documents" || kind == "pdfs" || kind == "texts" || kind == "scans";
                 foreach (var control in pdfRows) control.Visible = kind == "pdfs";
                 foreach (var control in textRows) control.Visible = kind == "texts";
+                foreach (var control in ocrRows) control.Visible = kind == "scans";
                 foreach (var control in renameRows) control.Visible = kind == "rename" || converting;
                 foreach (var control in imageRows) control.Visible = kind == "images";
                 if (converting && !copy.Checked) copy.Checked = true;
@@ -348,6 +365,7 @@ internal sealed partial class Shell
                     { "pdf", new Dictionary<string, object> { { "metadata", pdfMetadata.Checked }, { "attachments", pdfAttachments.Checked },
                         { "javascript", pdfScripts.Checked }, { "compress", pdfCompress.Checked } } },
                     { "text", new Dictionary<string, object> { { "page_marks", pageMarks.Checked } } },
+                    { "ocr", new Dictionary<string, object> { { "languages", BatchKey(ocrLanguages) }, { "force", ocrForce.Checked } } },
                     { "rules", new Dictionary<string, object> {
                         { "template", template.Text }, { "prefix", prefix.Text }, { "suffix", suffix.Text },
                         { "find", find.Text }, { "replace", replace.Text }, { "case", BatchKey(letterCase) },
@@ -457,6 +475,7 @@ internal sealed partial class Shell
                         (reply.ContainsKey("unsupported") && Convert.ToInt32(reply["unsupported"]) > 0 ?
                             " " + String.Format(planKind == "documents" ? L("{0} files are not DOCX, XLSX or PPTX and were left out.") :
                                 planKind == "pdfs" || planKind == "texts" ? L("{0} files are not PDFs and were left out.") :
+                                planKind == "scans" ? L("{0} files are not PDFs or images and were left out.") :
                                 L("{0} files are not JPEG or PNG and were left out."), reply["unsupported"]) : "");
                 } catch (Exception ex) { fail(ex); planId = null; }
                 refresh();

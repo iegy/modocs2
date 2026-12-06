@@ -32,7 +32,7 @@ internal sealed partial class Shell
 {
     static readonly string recipeStore = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoDocs", "Recipes");
-    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean", "pdf_text" };
+    static readonly string[] automationOps = { "rename", "organize", "images", "office_pdf", "pdf_clean", "pdf_text", "ocr" };
     bool stagesCleaned;
     int automationRuns;  // recipe runs in progress (window or unattended)
 
@@ -69,6 +69,9 @@ internal sealed partial class Shell
         Param("pdf_clean", "javascript", "flag", "Remove scripts and automatic actions"),
         Param("pdf_clean", "compress", "flag", "Compress (never larger than the original)"),
         Param("pdf_text", "page_marks", "flag", "Mark where each page starts"),
+        Param("ocr", "languages", "choice", "Text language", 0, 0, new[] { "ara+eng", "ara", "eng" },
+            new[] { "Arabic and English", "Arabic", "English" }),
+        Param("ocr", "force", "flag", "Also recognize pages that already have text"),
     };
 
     static readonly Dictionary<string, object> automationDefaults = new Dictionary<string, object> {
@@ -76,7 +79,7 @@ internal sealed partial class Shell
         { "start", 1 }, { "step", 1 }, { "pad", 0 }, { "digits", "western" }, { "by", "type" }, { "max_width", 0 },
         { "max_height", 0 }, { "format", "keep" }, { "quality", 85 }, { "watermark", "" }, { "position", "end" },
         { "opacity", 40 }, { "metadata", false }, { "attachments", false }, { "javascript", false }, { "compress", false },
-        { "page_marks", false },
+        { "page_marks", false }, { "languages", "ara+eng" }, { "force", false },
     };
 
     string OpLabel(string op) {
@@ -87,6 +90,7 @@ internal sealed partial class Shell
             case "office_pdf": return L("Office files to PDF");
             case "pdf_clean": return L("Clean or compress PDFs");
             case "pdf_text": return L("Extract text from PDFs");
+            case "ocr": return L("Make scans searchable (OCR)");
             default: return op;
         }
     }

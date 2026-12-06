@@ -80,6 +80,9 @@ class Worker:
             elif req.get("kind") == "pdfs":
                 plan = be.pdf_plan(entries, req["root"], req.get("rules") or {}, req.get("pdf"), req.get("destination"),
                                    req.get("collision", "suffix"))
+            elif req.get("kind") == "scans":
+                plan = be.ocr_plan(entries, req["root"], req.get("rules") or {}, req.get("ocr"), req.get("destination"),
+                                   req.get("collision", "suffix"))
             elif req.get("kind") == "texts":
                 plan = be.text_plan(entries, req["root"], req.get("rules") or {}, req.get("text"), req.get("destination"),
                                     req.get("collision", "suffix"))

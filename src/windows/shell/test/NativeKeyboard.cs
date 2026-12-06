@@ -26,7 +26,13 @@ internal static class NativeKeyboard
     internal static async Task TypeText(string text,int delayMs=100) {
         foreach(char character in text) {
             Send(new KeyStroke {Scan=character,Flags=4},new KeyStroke {Scan=character,Flags=6});
-            if(delayMs>0) await Task.Delay(delayMs);
+            // Injected Unicode keystrokes right after a combining mark (an
+            // Arabic damma) were intermittently dropped by the Writer engine
+            // on CI: "مُستند" saved as "مند". Give the mark time to settle; the
+            // underlying behavior is recorded in docs/KNOWN-ISSUES.md.
+            bool mark=System.Globalization.CharUnicodeInfo.GetUnicodeCategory(character)==
+                System.Globalization.UnicodeCategory.NonSpacingMark;
+            if(delayMs>0 || mark) await Task.Delay(mark ? Math.Max(delayMs,300) : delayMs);
         }
     }
 

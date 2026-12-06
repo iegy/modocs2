@@ -29,7 +29,7 @@ foreach ($pin in @(
     if ((Get-FileHash $pinned).Hash -ne $pin.Hash) { throw "Unexpected $($pin.Name) wheel digest" }
     Expand-Archive $pinned "$app/controller"
 }
-Copy-Item "$PSScriptRoot\shared_office.py","$PSScriptRoot\office_profile.py","$PSScriptRoot\pdf_view.py","$PSScriptRoot\pdf_pages.py","$PSScriptRoot\pdf_secure.py","$PSScriptRoot\pdf_advanced.py","$PSScriptRoot\batch_engine.py","$PSScriptRoot\batch_worker.py","$PSScriptRoot\recipe.py","$PSScriptRoot\editor_trace.py","$PSScriptRoot\arabic_tools.py","$PSScriptRoot\slide_arabic.py","$PSScriptRoot\calc_pivot.py","$PSScriptRoot\calc_table.py","$PSScriptRoot\binary_sheet.py","$PSScriptRoot\binary_slides.py","$PSScriptRoot\delimited.py","$PSScriptRoot\editor.py","$PSScriptRoot\export_service.py","$repo\src\windows\office\adapter.py","$repo\src\foundation\office_queue.py","$PSScriptRoot\session_files.py","$PSScriptRoot\writer_input.py","$repo\src\windows\office\worker.py","$repo\src\foundation\office_input.py" "$app\controller\"
+Copy-Item "$PSScriptRoot\shared_office.py","$PSScriptRoot\office_profile.py","$PSScriptRoot\pdf_view.py","$PSScriptRoot\pdf_pages.py","$PSScriptRoot\pdf_secure.py","$PSScriptRoot\pdf_advanced.py","$PSScriptRoot\batch_engine.py","$PSScriptRoot\batch_worker.py","$PSScriptRoot\recipe.py","$PSScriptRoot\ocr.py","$PSScriptRoot\editor_trace.py","$PSScriptRoot\arabic_tools.py","$PSScriptRoot\slide_arabic.py","$PSScriptRoot\calc_pivot.py","$PSScriptRoot\calc_table.py","$PSScriptRoot\binary_sheet.py","$PSScriptRoot\binary_slides.py","$PSScriptRoot\delimited.py","$PSScriptRoot\editor.py","$PSScriptRoot\export_service.py","$repo\src\windows\office\adapter.py","$repo\src\foundation\office_queue.py","$PSScriptRoot\session_files.py","$PSScriptRoot\writer_input.py","$repo\src\windows\office\worker.py","$repo\src\foundation\office_input.py" "$app\controller\"
 Copy-Item "$repo\LICENSE","$PSScriptRoot\NOTICE.txt","$PSScriptRoot\QUICKSTART.txt" $app
 
 if ($VerifiedPortable) {
@@ -42,6 +42,7 @@ if ($VerifiedPortable) {
     if (!(Test-Path "$app/runtime/program/soffice.exe") -or !(Test-Path "$app/runtime/LICENSE.html")) {
         throw 'Incomplete verified runtime'
     }
+    & "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work
     & "$PSScriptRoot/stage_controllers.ps1" -App $app -Repo $repo
     return
 }
@@ -61,4 +62,5 @@ $embeddedMsi = Join-Path "$app\runtime" (Split-Path $msi -Leaf)
 if (Test-Path $embeddedMsi) { Remove-Item -LiteralPath $embeddedMsi }
 if (!(Test-Path "$app\runtime\LICENSE.html")) { throw 'Missing upstream notices' }
 
+& "$PSScriptRoot/stage_ocr.ps1" -App $app -Work $Work
 & "$PSScriptRoot/stage_controllers.ps1" -App $app -Repo $repo
