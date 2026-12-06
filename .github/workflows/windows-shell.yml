@@ -258,7 +258,8 @@ jobs:
   r13-batch:
     needs: [inputs, package]
     if: >-
-      always() && !cancelled() && (startsWith(github.head_ref, 'feature/r13-') || startsWith(github.head_ref, 'feature/r14-')) &&
+      always() && !cancelled() && (startsWith(github.head_ref, 'feature/r13-') || startsWith(github.head_ref, 'feature/r14-') ||
+        startsWith(github.head_ref, 'feature/r15-')) &&
       needs.inputs.result == 'success' && (needs.package.result == 'success' || needs.inputs.outputs.package_run != '')
     permissions:
       actions: read
@@ -275,7 +276,7 @@ jobs:
           run-id: ${{ needs.inputs.outputs.package_run || github.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/r13-batch/packages
-      - name: Mo Batch and Mo Automation on both distributions, 100-document recipe measured on the portable copy
+      - name: Mo Batch, Mo Automation, Mo Scan and Mo Archive on both distributions, 100-document recipe measured on the portable copy
         env:
           MODOCS_R13_BATCH: 'true'
         run: ./src/windows/shell/test/client.ps1 -ServerSmoke -Work "$env:RUNNER_TEMP/r13-batch"
@@ -865,7 +866,8 @@ jobs:
         needs.inputs.outputs.reuse_hybrid == 'true') &&
       needs.inspect-writer-print.result == 'success' &&
       (github.head_ref != 'feature/r10-mo-slides' || needs.r10-language-switch.result == 'success') &&
-      (!startsWith(github.head_ref, 'feature/r13-') || needs.r13-batch.result == 'success') &&
+      ((!startsWith(github.head_ref, 'feature/r13-') && !startsWith(github.head_ref, 'feature/r14-') &&
+        !startsWith(github.head_ref, 'feature/r15-')) || needs.r13-batch.result == 'success') &&
       (needs.compare-performance.result == 'success' || needs.inputs.outputs.reuse_performance == 'true')
     runs-on: ubuntu-latest
     permissions:

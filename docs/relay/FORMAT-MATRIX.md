@@ -79,17 +79,18 @@ Engines: PDFium (pypdfium2) for rendering, text, annotations, forms and content 
 
 ## Mo Archive capabilities tracked in R15
 
-All cells below describe approved work awaiting fixture and package evidence. R22 will exercise Mo Archive through Mo Toolbox.
+Mo Archive is the seventh dedicated editor, opened from Home beside Mo Scan. Every operation runs in the batch worker through libarchive, with progress and Stop. “Engine verified” means `tests/test_archive.py` passed against libarchive 3.7.2 on Linux CI. The Windows build uses its own libarchive DLL, which the package gate and the `batch` smoke must exercise before a Windows cell reads “verified”.
 
 | Format | Browse or inspect without full extraction | Create / extract | Selected entries and archive updates | Compression and protection |
 |---|---|---|---|---|
-| ZIP | Pending entry browsing and workspace document opening | Pending / Pending | Pending selected extract, add, remove and rename | Pending supported levels and encryption |
-| 7Z | Pending entry browsing and workspace document opening | Pending / Pending | Pending selected extract, add, remove and rename | Pending supported levels and encryption |
-| TAR | Pending entry browsing and workspace document opening | Pending / Pending | Pending selected extract, add, remove and rename | Standalone TAR has no compression level or encryption |
-| GZIP | Pending inspection and supported workspace opening for the logical decompressed file | Pending / Pending | Standalone GZIP exposes one file, including when its stream contains concatenated members. Browsing `.tar.gz` as TAR requires separate evidence | Pending supported compression levels. Standalone GZIP has no built-in encryption |
-| RAR | Pending entry browsing and workspace document opening | Creation outside R15 scope / Pending extraction | Pending selected extraction. Archive updates outside R15 scope | Pending compatible password-protected extraction. Encryption creation outside R15 scope |
+| ZIP | Engine verified: entries listed from headers; one entry staged into a private folder and opened view-only in a tab | Engine verified round trip with UTF-8 names / engine verified | Engine verified selected extract, add, remove and rename. Updates rebuild into a private file, read every entry back and only then replace the original | Engine verified levels 0, 1, 6 and 9 (stored is larger than maximum). AES-256 creation, wrong-password refusal and protected updates engine verified |
+| 7Z | Engine verified listing and staging | Engine verified round trip / engine verified | Engine verified through the same rebuild path | Levels accepted by the writer; size differences not yet measured. No encryption: libarchive cannot write encrypted 7Z, so MoDocs refuses a password for 7Z |
+| TAR | Engine verified listing and staging | Engine verified round trip (pax) / engine verified | Engine verified through the same rebuild path | Standalone TAR has no compression level or encryption |
+| TAR.GZ | Engine verified listing as TAR and staging | Engine verified round trip / engine verified | Engine verified through the same rebuild path | GZIP levels; no encryption |
+| GZIP | Engine verified: one logical file named after the archive | Engine verified one-file creation / engine verified | Adding a second file is refused with a clear message. Rename and remove are not offered | GZIP levels; no built-in encryption |
+| RAR (4 and 5) | Engine verified listing, including Unicode names and solid RAR5 | Creation outside R15 scope / engine verified extraction | Engine verified selected extraction. The window disables every change for RAR | Encrypted RAR is refused with “cannot open encrypted RAR files”: libarchive cannot decrypt RAR. Creation of encrypted archives outside R15 scope |
 
-For every implemented format, record independently inspected outputs, integrity results, cancellation, atomic writes and resource/path safeguards in the R15 report. Advertise only proven operations.
+Safety, engine verified for every format: names that climb out of the folder, rooted, drive or device names, case-only duplicates, links and special files are listed in red and skipped on extraction; extraction writes into a private folder inside the destination and moves it into place only when complete; limits of 100,000 entries, 16 GiB expanded and a 1,000:1 ratio above 256 MiB stop bombs; free space is checked first; Stop removes the partial output and leaves the original unchanged. Mo Automation archive steps are pending.
 
 ## Mo Automation and Mo Batch operation matrix
 

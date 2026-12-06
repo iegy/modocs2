@@ -44,6 +44,9 @@ try {
     } finally {
         if (Test-Path -LiteralPath $ocrCheck) { Remove-Item -LiteralPath $ocrCheck }
     }
+    # Mo Archive: the bundled archive.dll round-trips Arabic names in every
+    # writable format, protects ZIP with AES-256 and reads RAR5.
+    & $python -B -s "$PSScriptRoot/stage_archive_check.py" (Join-Path $Repo 'tests/fixtures/archive/rar5-solid.rar')
 } finally {
     $env:PATH = $originalPath
     $env:PYTHONHOME = $originalPythonHome

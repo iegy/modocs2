@@ -29,11 +29,8 @@ foreach ($model in $models) {
     if ((Get-FileHash -LiteralPath $file).Hash -ne $model.Hash) { throw "Unexpected $($model.Name) digest" }
 }
 
-$vcpkg = Join-Path $Work 'vcpkg'
-git init --quiet $vcpkg
-git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg $vcpkgCommit
-git -C $vcpkg checkout --quiet FETCH_HEAD
-& "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics | Out-Null
+. "$PSScriptRoot/native_tools.ps1"
+$vcpkg = Initialize-Vcpkg $Work $vcpkgCommit
 
 $overlay = Join-Path $Work 'vcpkg-overlay'
 function Set-OverlayPort([string]$Name, [string[]]$Drop, [string[][]]$Edits) {
@@ -72,43 +69,8 @@ $present = @(Get-ChildItem "$installed/share" -Directory | Where-Object { Test-P
 if (Compare-Object $present $shipped) { throw "Unexpected libraries in the OCR build: $($present -join ', ')" }
 
 # The engine must be self-contained: it may import Windows system libraries only.
-function Get-PeImports([string]$Path) {
-    $b = [IO.File]::ReadAllBytes($Path)
-    $pe = [BitConverter]::ToInt32($b, 0x3C)
-    $sections = [BitConverter]::ToUInt16($b, $pe + 6)
-    $optional = $pe + 24
-    $dirs = $optional + $(if ([BitConverter]::ToUInt16($b, $optional) -eq 0x20b) { 112 } else { 96 })
-    $table = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
-    $offset = {
-        param([uint32]$rva)
-        for ($i = 0; $i -lt $sections; $i++) {
-            $s = $table + 40 * $i
-            $va = [BitConverter]::ToUInt32($b, $s + 12)
-            $size = [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16))
-            if ($rva -ge $va -and $rva -lt $va + $size) { return [int]($rva - $va + [BitConverter]::ToUInt32($b, $s + 20)) }
-        }
-        return -1
-    }
-    foreach ($entry in @(@{Dir = 1; Size = 20; Field = 12}, @{Dir = 13; Size = 32; Field = 4})) {
-        $rva = [BitConverter]::ToUInt32($b, $dirs + 8 * $entry.Dir)
-        if (!$rva) { continue }
-        $at = & $offset $rva
-        while ($at -ge 0) {
-            $nameRva = [BitConverter]::ToUInt32($b, $at + $entry.Field)
-            if (!$nameRva) { break }
-            $start = & $offset $nameRva
-            $end = $start; while ($b[$end] -ne 0) { $end++ }
-            [Text.Encoding]::ASCII.GetString($b, $start, $end - $start)
-            $at += $entry.Size
-        }
-    }
-}
 $engine = Join-Path $installed 'tools/tesseract/tesseract.exe'
-$imports = @(Get-PeImports $engine)
-# A build machine has the Visual C++ runtime in System32; a user's PC may not.
-$foreign = @($imports | Where-Object { $_ -match '^(vcruntime|msvcp|vcomp|concrt|api-ms-win-crt)' -or
-    !(Test-Path (Join-Path "$env:WINDIR\System32" $_)) -or (Test-Path (Join-Path $installed "bin/$_")) })
-if ($foreign.Count) { throw "tesseract.exe needs libraries MoDocs does not ship: $($foreign -join ', ')" }
+$imports = Assert-WindowsImports $engine $installed
 Write-Host ("OCR engine imports only Windows: " + ($imports -join ', '))
 
 New-Item -ItemType Directory -Path "$ocr/tessdata", "$ocr/licenses" -Force | Out-Null

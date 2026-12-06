@@ -21,6 +21,19 @@ Next in R13: Office text extraction is not added because no verified adapter pat
 
 PR #7 (PDF text extraction) is merged (d3c7fe6). R14 (PR #8): the OCR engine, Mo Batch/Automation OCR and the Mo Scan window are done and green on Windows (run 47592466055; metrics in TASKS.json). R14 stays in progress only for real scanner/camera hardware and a real scanned-page fixture, which need the owner's machine (R23). Next: R15 (text formats, Mo Archive, Mo Rescue), then R16, R22, R17, R18, R19; R23 is the owner's test, last.
 
+## R15 · Mo Archive (feature/r15-archive)
+
+PR #8 merged once its Windows run was green. R15 starts with Mo Archive:
+
+- `archive.py`: libarchive through libarchive-c (`LIBARCHIVE` points at the bundled `runtime/archive/archive.dll`). Writable kinds zip, 7z, tar, tar.gz, gz; RAR read-only. Extraction goes into a private `.mo-extract-*` folder inside the destination and is renamed into place; unsafe names, links, devices and case-only duplicates are skipped and reported. Updates rebuild into a private file, compare every entry by SHA-256 and then replace. Limits: 100,000 entries, 16 GiB expanded, 1,000:1 above 256 MiB, free space minus 256 MiB.
+- Worker command `archive` with `op` describe/extract/test/stage/create/update; status like other jobs, the full result in the `report` session file.
+- `ArchiveTools.cs`: the window; entries open view-only (`OpenDocument(path, template, viewOnly: true)`), staged under `%TEMP%\modocs-archive-*`, removed at exit.
+- Build: `stage_archive.ps1` (custom triplet `x64-windows-modocs-archive`, shared helpers in `native_tools.ps1`), archive gate in `stage_controllers.ps1`. CI installs `libarchive13t64` and sets `MODOCS_REQUIRE_ARCHIVE=1`.
+- Capabilities and limits: FORMAT-MATRIX.md, Mo Archive section. NOTICE.txt credits libarchive 3.8.9, bzip2 1.0.8, liblzma 5.8.4, zlib 1.3.2 and libarchive-c 5.3 (versions from the first Windows build, run 47596246746: archive.dll 1.1 MB, imports only bcrypt.dll and KERNEL32.dll).
+- That first run caught two Windows-only faults the Linux tests could not: ZIP names went through the ANSI code page (now `zip:hdrcharset=UTF-8`), and libarchive leaves its own file open after a failed write, so the private file stayed locked (archives are now written through a file MoDocs opens and closes, `_writer`). The build gate `stage_archive_check.py` round-trips Arabic names in every writable format.
+
+Next in R15: Mo Archive automation steps, then Mo Text (TXT, Markdown, HTML, JSON, XML), EPUB/XPS reading, image formats, Mo Rescue.
+
 ## R11 and R12 · Mo PDF (merged)
 
 R10 (PR #1) and R11 (PR #2) are merged to develop with the owner's permission after green Windows runs. R12 (`feature/r12-advanced-pdf`, PR #3) follows once its Windows run is green.

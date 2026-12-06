@@ -291,11 +291,13 @@ internal sealed partial class Shell : Form
         message.Text = tab != null && tab.Busy ? L("Working…") : "";
     }
 
-    internal Task<bool> OpenDocument(string path, string template = "blank") {
-        return journal.Track("open", () => OpenDocumentCore(path, template));
+    // viewOnly: a copy MoDocs made (an entry staged from an archive), shown
+    // without saving so no one mistakes it for the original.
+    internal Task<bool> OpenDocument(string path, string template = "blank", bool viewOnly = false) {
+        return journal.Track("open", () => OpenDocumentCore(path, template, viewOnly));
     }
 
-    async Task<bool> OpenDocumentCore(string path, string template)
+    async Task<bool> OpenDocumentCore(string path, string template, bool viewOnly = false)
     {
         if (closing) return false;
         if (tabs.Pages.Count >= 5) { message.Text = L("Close a tab to open another."); return false; }
@@ -324,7 +326,7 @@ internal sealed partial class Shell : Form
         bool image = ext == ".png" || ext == ".jpg" || ext == ".jpeg";
 
         var tab = new DocumentTab { Id = ++sequence, Busy = true, Opening = true, Extension = ext, FilePath = path,
-            ReadOnly = new[] { ".pdf", ".jpg", ".jpeg", ".png" }.Contains(ext),
+            ReadOnly = viewOnly || new[] { ".pdf", ".jpg", ".jpeg", ".png" }.Contains(ext),
             Title = path == null ? TemplateLabel(template) : Path.GetFileName(path) };
         homeSelected = false; homeDirty = true;
         tabs.Add(tab); // Selecting the new tab refreshes the workspace.
@@ -797,6 +799,7 @@ internal sealed partial class Shell : Form
             await TrimIdle(true);
             await Task.Run((Action)exports.Dispose);
             if (batchWorker != null) await Task.Run((Action)batchWorker.Dispose);
+            CleanArchiveStage();
             recoveryTimer.Dispose();
             if(workspace!=null) SaveWorkspace(workspace);
             journal.Dispose();

@@ -62,9 +62,49 @@ class Worker:
             found = [entry for entry in found if recipe._key(entry.rel) in only]
         return be.sort_entries(found, req.get("sort", "name"), req.get("descending", False), req.get("manual"))
 
+    def archive(self, req):
+        """Mo Archive: one archive operation at a time on a background thread,
+        followed with status and cancel like the other jobs."""
+        import archive
+        op = req.get("op")
+        calls = {
+            "describe": lambda job: archive.describe(req["path"], req.get("password"), job.cancel.is_set),
+            "extract": lambda job: archive.extract(req["path"], req["destination"], req.get("names"), req.get("password"),
+                                                   progress(job), job.cancel.is_set),
+            "test": lambda job: archive.test(req["path"], req.get("password"), progress(job), job.cancel.is_set),
+            "stage": lambda job: {"staged": archive.stage(req["path"], req["name"], req["folder"], req.get("password"),
+                                                          job.cancel.is_set)},
+            "create": lambda job: archive.create(req["target"], req["items"], req["kind"], req.get("level", 6),
+                                                 req.get("password"), bool(req.get("replace")), progress(job), job.cancel.is_set),
+            "update": lambda job: archive.update(req["path"], req.get("changes") or {}, req.get("level", 6), req.get("password"),
+                                                 progress(job), job.cancel.is_set),
+        }
+        if op not in calls:
+            raise be.BatchError("BadRequest")
+
+        def progress(job):
+            return lambda done, total: setattr(job, "done", done) or setattr(job, "total", total)
+
+        job = self.search = Job("archive")
+        self.latest = "search"
+
+        def work():
+            try:
+                job.result = dict(calls[op](job), op=op)
+                job.state = "done"
+            except archive.ArchiveError as error:
+                job.state, job.error = ("cancelled", None) if str(error) == "Cancelled" else ("failed", str(error))
+            except OSError as error:
+                job.state, job.error = "failed", "NoSpace" if getattr(error, "errno", None) == 28 else "FileError"
+            except Exception as error:  # noqa: BLE001 - reported to the shell
+                job.state, job.error = "failed", type(error).__name__
+
+        threading.Thread(target=work, name="mo-archive", daemon=True).start()
+        return job.status()
+
     def handle(self, req):
         cmd = req.get("cmd")
-        if cmd in ("plan", "run", "duplicates", "undo", "scan_pdf") and self.busy():
+        if cmd in ("plan", "run", "duplicates", "undo", "scan_pdf", "archive") and self.busy():
             raise be.BatchError("Busy")
         if cmd == "plan":
             entries = self.entries(req)
@@ -153,10 +193,16 @@ class Worker:
 
             threading.Thread(target=assemble, name="mo-scan", daemon=True).start()
             return job.status()
+        if cmd == "archive":
+            return self.archive(req)
         if cmd == "status":
             if self.search is not None and self.latest == "search" and self.search.kind == "scan":
                 job = self.search
                 return dict(job.status(), **(job.result or {}))
+            if self.search is not None and self.latest == "search" and self.search.kind == "archive":
+                job = self.search
+                # Listings can hold many entries: the full result goes to a session file.
+                return self.report(job, job.status(), job.result if job.state == "done" else None, {})
             if self.search is not None and self.latest == "search":
                 job = self.search
                 result = job.result if job.state == "done" else None

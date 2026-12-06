@@ -489,6 +489,10 @@ internal sealed partial class Shell
         scan.Name="moScan";
         scan.Click+=async delegate { await OpenScan(); };
         utilities.Controls.Add(scan);
+        var archiveTool=HomeButton(L("Mo Archive…"),false);
+        archiveTool.Name="moArchive";
+        archiveTool.Click+=async delegate { await OpenArchive(); };
+        utilities.Controls.Add(archiveTool);
         var automation=HomeButton(L("Mo Automation…"),false);
         automation.Name="moAutomation";
         automation.Click+=async delegate { await OpenAutomation(); };
