@@ -69,6 +69,44 @@ internal static class ScanImaging
         } catch (Exception) { return 0; }
     }
 
+    // A device hands over whatever format it likes (BMP, JPEG, PNG, or a multi-page TIFF from a
+    // document feeder) at any resolution (A4 at 600 dpi is 35 megapixels). Every page becomes its own
+    // bounded PNG with the same physical size, so the ordinary page loader can take it.
+    internal static List<string> ToPngPages(string native, string folder)
+    {
+        var made = new List<string>();
+        try {
+            using (var image = Image.FromFile(native)) {
+                int frames = 1;
+                try { frames = Math.Max(1, image.GetFrameCount(FrameDimension.Page)); } catch (ArgumentException) { }
+                if (frames > MaxPages) throw new IOException("TooManyPages");
+                for (int frame = 0; frame < frames; frame++) {
+                    if (frames > 1) image.SelectActiveFrame(FrameDimension.Page, frame);
+                    if ((long)image.Width * image.Height > 200000000L) throw new IOException("ImageTooLarge");
+                    var size = ImageConverter.Fit(image.Size, MaxSide, MaxSide);
+                    string target = Path.Combine(folder, "scan-" + Guid.NewGuid().ToString("N") + ".png");
+                    using (var page = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb)) {
+                        float stored = image.HorizontalResolution > 1 ? image.HorizontalResolution : 300;
+                        page.SetResolution(stored * size.Width / image.Width, stored * size.Width / image.Width);
+                        using (var g = Graphics.FromImage(page)) {
+                            g.Clear(Color.White);
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(image, new Rectangle(Point.Empty, size));
+                        }
+                        page.Save(target, ImageFormat.Png);
+                    }
+                    made.Add(target);
+                }
+            }
+            return made;
+        } catch (Exception ex) {
+            foreach (string file in made) { try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            if (ex is OutOfMemoryException || ex is ExternalException) throw new IOException("UnreadableImage");
+            throw;
+        }
+    }
+
     // A scanner records its real resolution; a phone photo says 72 dpi. When the
     // stored value would make a page larger than A3, the page is sized so its
     // long side is A4's (11.69 in) instead.
@@ -327,7 +365,7 @@ internal sealed partial class Shell
     // Windows Image Acquisition: the system's own scanner and camera dialog.
     // Returns the path of the acquired image, null when the person cancels,
     // or throws IOException("NoScanner") when no device or WIA is present.
-    static string AcquireFromDevice(IWin32Window owner, string folder)
+    static List<string> AcquireFromDevice(IWin32Window owner, string folder)
     {
         Type type = Type.GetTypeFromProgID("WIA.CommonDialog");
         if (type == null) throw new IOException("NoScanner");
@@ -337,11 +375,10 @@ internal sealed partial class Shell
         try {
             const string png = "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}";
             image = type.InvokeMember("ShowAcquireImage", BindingFlags.InvokeMethod, null, dialog,
-                new object[] { 0, 1, 131072, png, true, true, false });
-            if (image == null) return null;
-            string target = Path.Combine(folder, "scan-" + Guid.NewGuid().ToString("N") + ".png");
-            image.GetType().InvokeMember("SaveFile", BindingFlags.InvokeMethod, null, image, new object[] { target });
-            return target;
+                new object[] { 0, 1, 131072, png, true, true, true });
+            // Cancelling raises 0x80210064 (handled below); an empty answer after a scan is a failure, not a cancel.
+            if (image == null) throw new IOException("ScannerReturnedNothing");
+            return SaveAcquired(image, folder);
         } catch (TargetInvocationException ex) {
             var com = ex.InnerException as COMException;
             if (com == null) throw;
@@ -354,8 +391,23 @@ internal sealed partial class Shell
         }
     }
 
+    // The device's own format is saved under its own extension first; the PNG request in the dialog is only a hint.
+    internal static List<string> SaveAcquired(object image, string folder)
+    {
+        object extension = image.GetType().InvokeMember("FileExtension", BindingFlags.GetProperty, null, image, null);
+        string suffix = "." + (Convert.ToString(extension) ?? "").TrimStart('.').ToLowerInvariant();
+        if (suffix == ".") suffix = ".bmp";
+        if (suffix.Length > 6 || suffix.Skip(1).Any(c => !char.IsLetterOrDigit(c))) throw new IOException("ScannerFailed");
+        string native = Path.Combine(folder, "raw-" + Guid.NewGuid().ToString("N") + suffix);
+        try {
+            image.GetType().InvokeMember("SaveFile", BindingFlags.InvokeMethod, null, image, new object[] { native });
+            return ScanImaging.ToPngPages(native, folder);
+        } finally { try { File.Delete(native); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
     string ScanMessage(string code) {
         switch (code) {
+            case "ScannerReturnedNothing": return L("The scanner did not send a picture. Try again, or lower the resolution in the scanner dialog.");
             case "NoScanner": return L("No scanner or camera was found. Connect one and install its driver, or add image files.");
             case "CropTooSmall": return L("Select a larger area to crop.");
             case "NoPages": return L("Add at least one page.");
@@ -517,9 +569,9 @@ internal sealed partial class Shell
             acquire.Click += async delegate {
                 await guarded(async () => {
                     if (work == null) work = PrivateScanFolder();
-                    string scanned = AcquireFromDevice(box, work);
+                    var scanned = AcquireFromDevice(box, work);
                     if (scanned == null) { status.Text = L("Scanning was cancelled."); return; }
-                    await addPaths(new[] { scanned });
+                    await addPaths(scanned);
                 });
             };
             Func<Func<ScanPage, Bitmap>, Task> change = async transform => {
