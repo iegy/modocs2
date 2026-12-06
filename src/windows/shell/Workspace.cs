@@ -322,6 +322,7 @@ internal sealed partial class Shell
         RefreshGlyphs();
         foreach (var page in tabs.Pages) {
             if (page.ImageView != null) Colorize(page.ImageView);
+            if (page.TextView != null) Colorize(page.TextView);
             if (page.PdfView != null) Colorize(page.PdfView);
         }
         NewHome();
@@ -389,6 +390,7 @@ internal sealed partial class Shell
         arabic=ar;
         foreach(var page in tabs.Pages) {
             if(page.ImageView!=null) page.ImageView.SetLanguage(ar);
+            if(page.TextView!=null) page.TextView.SetLanguage(ar);
             if(page.PdfView!=null) page.PdfView.SetLanguage(ar);
         }
         WorkspaceSettings.Write("Language",ar ? "ar" : "en");
