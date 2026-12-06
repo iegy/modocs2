@@ -36,7 +36,7 @@ PR #8 merged once its Windows run was green. R15 starts with Mo Archive:
 
 - `TextFiles.cs`: detection, strict decoding and encoding, newline handling, tokenizers, JSON/XML check and format, create-only `PublishNew` and digest-guarded `Update` (same protocol as the office editors, `stem.previous-<guid>.ext`). Error codes TextTooLarge, BinaryText, TextEncodingMismatch, TextEncodingLoss, UnsafeDestination, DestinationChanged, ChangedRetained are shown through `ShowLastError`.
 - `TextView.cs`: `MoRichText` (RICHEDIT50W when msftedit loads), TOM `ITextDocument` for undo-free recoloring, find panel, encoding and newline menus, status bar.
-- Shell: `tab.TextView` beside `ImageView`/`PdfView`; open, save, close prompt, focus, theme, language and recovery are routed. Print, export, Writer tools and Mo Arabic stay disabled for text tabs. `AskValue` (formerly the archive rename prompt) is shared.
+- Shell: `tab.TextView` beside `ImageView`/`PdfView`; open, save, close prompt, focus, theme, language and recovery are routed. Print, PDF export and Writer tools are disabled for text tabs (TXT PDF export went through Writer before; restoring it is open). Mo Arabic works natively in the text tab (`RunTextArabic`). `AskValue` (formerly the archive rename prompt) is shared.
 - Smoke: `CheckText` in the `batch` phase; `CheckNew` now checks controller scratch ACLs on the Writer case, since text tabs have no controller.
 
 Next in R15: Mo Archive automation steps, EPUB/XPS reading, image formats, Mo Rescue.

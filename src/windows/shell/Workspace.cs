@@ -374,7 +374,7 @@ internal sealed partial class Shell
         RefreshWriterTools(tab,showHome);
         RefreshRibbonGroups(tab);
         arabicMenu.Visible=!showHome && tab!=null && !tab.ReadOnly;
-        arabicMenu.Enabled=tab!=null && !tab.Busy && tab.Editor != null && !tab.Editor.IsDisconnected;
+        arabicMenu.Enabled=tab!=null && !tab.Busy && (tab.TextView!=null || (tab.Editor != null && !tab.Editor.IsDisconnected));
         arabicMenu.AccessibleName=L("Mo Arabic text tools");
         star.Visible=!showHome && tab!=null && tab.FilePath!=null;
         if (star.Available) {

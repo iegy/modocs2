@@ -504,6 +504,55 @@ internal sealed class TextView : Panel
             (Editor.TextLength > TextFiles.HighlightLimit && Format != "Text" ? " · " + WorkspaceText.Get("large file, no colors", rtl) : "");
     }
 
+    // ---- Mo Arabic -----------------------------------------------------
+
+    const string Harakat = "\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652\u0670";
+    const int ArabicLimit = 64000;
+    string pendingSelection;
+    int pendingStart = -1;
+
+    // The same marks as the office editors; each insert is one undo step.
+    internal bool InsertArabic(string character) {
+        if (tab.ReadOnly || character == null || character.Length != 1) return false;
+        int end = Editor.SelectionStart + Editor.SelectionLength;
+        Editor.Select(end, 0);
+        Editor.SelectedText = character;
+        return true;
+    }
+
+    internal static string WithoutHarakat(string value) {
+        var kept = new StringBuilder(value.Length);
+        foreach (char c in value) if (Harakat.IndexOf(c) < 0) kept.Append(c);
+        return kept.ToString();
+    }
+
+    // "ok" with the count and a sample, or empty, limit, context.
+    internal string PrepareClear(out int count, out string sample) {
+        count = 0; sample = "";
+        pendingSelection = null; pendingStart = -1;
+        if (tab.ReadOnly) return "context";
+        string value = Editor.SelectedText;
+        if (value.Length > ArabicLimit) return "limit";
+        string clean = WithoutHarakat(value);
+        if (clean == value) return "empty";
+        count = value.Length - clean.Length;
+        sample = clean.Length > 100 ? clean.Substring(0, 100) : clean;
+        pendingSelection = value; pendingStart = Editor.SelectionStart;
+        return "ok";
+    }
+
+    internal string ApplyClear() {
+        string value = pendingSelection;
+        int start = pendingStart;
+        pendingSelection = null; pendingStart = -1;
+        if (value == null || Editor.SelectionStart != start || Editor.SelectedText != value) return "changed";
+        Editor.SelectedText = WithoutHarakat(value);
+        return "ok";
+    }
+
+    internal bool UndoEdit() { if (!Editor.CanUndo) return false; Editor.Undo(); return true; }
+    internal bool RedoEdit() { if (!Editor.CanRedo) return false; Editor.Redo(); return true; }
+
     // ---- Saving --------------------------------------------------------
 
     internal byte[] CurrentBytes() { return TextFiles.Encode(Editor.Text, EncodingKey, Newline); }

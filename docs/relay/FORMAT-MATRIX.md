@@ -105,7 +105,8 @@ Mo Text opens TXT, LOG, Markdown, JSON, XML and HTML in a workspace tab. It uses
 | Colors | JSON, XML, HTML, Markdown and log files are colored. Recoloring after edits stays out of the undo history (Text Object Model undo suspension). Files over one million characters open without colors. | Windows pending |
 | JSON and XML | Structure check, and formatting that changes whitespace only. XML refuses DTDs and external entities. | Logic verified; Windows pending |
 | Recovery and limits | An encrypted UTF-8 snapshot of unsaved text every 30 seconds. Files above 32 MB are refused. | Windows pending |
-| Not offered | Printing and PDF export of text tabs, Mo Arabic text tools in text tabs, HTML preview. | — |
+| Mo Arabic | Insert marks, letters and punctuation at the caret, remove marks from the selection after a preview and confirmation, undo and redo, all inside the text tab. | Windows pending (existing selection smoke now runs against Mo Text) |
+| Not offered yet | Printing and PDF export of text tabs (these went through Writer before Mo Text), HTML preview. | — |
 
 ## Mo Automation and Mo Batch operation matrix
 

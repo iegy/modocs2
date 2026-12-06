@@ -44,8 +44,9 @@ internal sealed partial class Shell
     internal async Task<bool> ArabicEdit(string action,string character) {
         var tab=Current;
         ArabicCommandState="unavailable";
-        if(tab==null || tab.Busy || tab.ReadOnly || tab.Editor == null || tab.Editor.IsDisconnected) return false;
-        bool success=await RunArabicEdit(tab,action,character);
+        if(tab==null || tab.Busy || tab.ReadOnly) return false;
+        if(tab.TextView==null && (tab.Editor == null || tab.Editor.IsDisconnected)) return false;
+        bool success=tab.TextView!=null ? RunTextArabic(tab,action,character) : await RunArabicEdit(tab,action,character);
         await FocusTab(tab);
         return success;
     }
@@ -100,6 +101,49 @@ internal sealed partial class Shell
             } else display++;
         }
         return source;
+    }
+
+    bool ConfirmRemoval(object count,string sample) {
+        using(var preview=Dialog(L("Remove diacritics"))) {
+            preview.Name="ArabicPreview";
+            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=3};
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var label=new Label {AutoSize=true,Text=String.Format(L("Remove {0} diacritics from the selection?"),count)};
+            var box=new TextBox {ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,Text=sample,AccessibleName=L("Selection after removal")};
+            var actions=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill};
+            var apply=HomeButton(L("Remove"),false); apply.Name="confirm";apply.DialogResult=DialogResult.OK;
+            var cancel=HomeButton(L("Cancel"),false);cancel.Name="cancel";cancel.DialogResult=DialogResult.Cancel;
+            actions.Controls.AddRange(new Control[]{cancel,apply});
+            layout.Controls.Add(label);layout.Controls.Add(box);layout.Controls.Add(actions);preview.Controls.Add(layout);
+            preview.AcceptButton=preview.CancelButton=cancel;
+            return preview.ShowDialog(this)==DialogResult.OK;
+        }
+    }
+
+    bool RunTextArabic(DocumentTab tab,string action,string character) {
+        var view=tab.TextView;
+        string feedback=null,state;
+        try {
+            if(action=="insert") state=view.InsertArabic(character) ? "ok" : "context";
+            else if(action=="undo") state=view.UndoEdit() ? "ok" : "empty";
+            else if(action=="redo") state=view.RedoEdit() ? "ok" : "empty";
+            else {
+                int count;string sample;
+                state=view.PrepareClear(out count,out sample);
+                if(state=="ok") state=ConfirmRemoval(count,sample) ? view.ApplyClear() : "cancelled";
+            }
+            ArabicCommandState=action+": "+state;
+            switch(state) {
+                case "ok": return true;
+                case "cancelled": return false;
+                case "empty": feedback=action=="clear"?L("Select text containing diacritics."):L("No edit available.");break;
+                case "limit": feedback=L("Select a shorter passage.");break;
+                case "changed": feedback=L("Selection changed. Select the passage again.");break;
+                default: feedback=L("Place the caret in editable text.");break;
+            }
+            return false;
+        } finally { if(feedback!=null) message.Text=feedback; }
     }
 
     async Task<bool> RunArabicEdit(DocumentTab tab,string action,string character) {

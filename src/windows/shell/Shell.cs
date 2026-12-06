@@ -508,7 +508,7 @@ internal sealed partial class Shell : Form
         }
         if (tab.TextView != null) {
             if (tab.TextView.Dirty) {
-                var choice = WorkspacePrompt("SaveTextBeforeClosing",tab.Title,"Save the edited text before closing?",
+                var choice = WorkspacePrompt("SaveCopyBeforeClosing",tab.Title,"Save the edited text before closing?",
                     tab.HasSaveTarget ? "Save" : "Save as…","Discard changes");
                 if (choice == DialogResult.Cancel) return false;
                 if (choice == DialogResult.Yes) {
@@ -633,7 +633,7 @@ internal sealed partial class Shell : Form
     async Task<bool> ExportDocumentCore(DocumentTab tab, string path,bool delimited)
     {
         if (tab != null) await tab.Checkpoint;
-        if (tab == null || tab.ReadOnly || tab.Busy) return false;
+        if (tab == null || tab.ReadOnly || tab.Busy || tab.Editor == null) return false;
         tab.Busy = true;
         tab.Surface.Enabled = false;
         RefreshUI();

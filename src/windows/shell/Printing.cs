@@ -207,7 +207,7 @@ internal sealed partial class Shell
         if (tab == null) return;
         if (tab.PrintCancel != null) { tab.PrintCancel.Cancel(); return; }
         await tab.Checkpoint;
-        if (tab.Busy || tab.ImageView != null) return;
+        if (tab.Busy || tab.ImageView != null || tab.TextView != null) return;
         string operation = preview ? "print-preview" : "print";
         var clock = Stopwatch.StartNew();
         string outcome = "failure";
