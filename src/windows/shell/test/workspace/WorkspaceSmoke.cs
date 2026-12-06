@@ -1907,8 +1907,11 @@ internal static class WorkspaceSmoke
             Soft(Math.Max(page.Image.Width, page.Image.Height) <= ScanImaging.MaxSide && page.Image.Height > page.Image.Width,
                 "A4 page is bounded and portrait: " + page.Image.Size);
             Soft(page.Dpi > 340 && page.Dpi < 380, "Physical size kept (about 359 dpi): " + page.Dpi);
-            Soft(page.Image.GetPixel(page.Image.Width / 10, page.Image.Height / 10).R < 40 && page.Image.GetPixel(page.Image.Width / 2, page.Image.Height * 3 / 4).R > 220,
-                "Content survives the reduction");
+            // The black bar spans x 400-2400 and y 400-700 of the 4960 x 7016 original: probe its centre.
+            float reduced = page.Image.Width / 4960f;
+            Color bar = page.Image.GetPixel((int)(1400 * reduced), (int)(550 * reduced));
+            Color paper = page.Image.GetPixel(page.Image.Width / 2, page.Image.Height * 3 / 4);
+            Soft(bar.R < 40 && paper.R > 220, "Content survives the reduction: bar " + bar + ", paper " + paper);
             page.Image.Dispose(); page.Original.Dispose();
         }
         // A document feeder: one TIFF, two pages.
