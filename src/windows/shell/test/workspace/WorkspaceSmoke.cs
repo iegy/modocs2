@@ -151,6 +151,7 @@ internal static class WorkspaceSmoke
         var clock = Stopwatch.StartNew();
         while (!condition() && clock.ElapsedMilliseconds < milliseconds) await Task.Delay(40);
         Require(condition(), stage);
+        Console.WriteLine("ok {0} ({1} ms)", stage.Length > 90 ? stage.Substring(0, 90) : stage, clock.ElapsedMilliseconds);
     }
 
     static ToolStripItem Item(Shell shell, string label)
@@ -4317,7 +4318,8 @@ internal static class WorkspaceSmoke
             }
             return 0;
         }
-        if (args[0].StartsWith("language-",StringComparison.Ordinal))
+        // An unhandled UI exception would otherwise wait behind a dialog nobody can answer.
+        if (args[0].StartsWith("language-",StringComparison.Ordinal) || args[0]=="batch")
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
