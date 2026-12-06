@@ -19,6 +19,8 @@ R10, R11 and R12 (PRs #1–#3) are merged to develop after green Windows runs, w
 
 Next in R13: Office text extraction is not added because no verified adapter path exists yet; R13 then waits for R14–R16 operations. Then R14.
 
+PR #7 (PDF text extraction) is merged (d3c7fe6). R14 is on `feature/r14-ocr` (PR #8, draft): bundled Tesseract with pinned Arabic/English models, an own reading-order text layer, Mo Batch and Mo Automation OCR, and a Windows smoke that writes `ocr-metrics.json`. Before merging: license texts for each bundled OCR library under `runtime/ocr/licenses`, then the Mo Scan window (import, scanner/camera through WIA where present, crop, deskew, enhance).
+
 ## R11 and R12 · Mo PDF (merged)
 
 R10 (PR #1) and R11 (PR #2) are merged to develop with the owner's permission after green Windows runs. R12 (`feature/r12-advanced-pdf`, PR #3) follows once its Windows run is green.
