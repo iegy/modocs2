@@ -485,6 +485,10 @@ internal sealed partial class Shell
         batch.Name="moBatch";
         batch.Click+=async delegate { await OpenBatch(); };
         utilities.Controls.Add(batch);
+        var scan=HomeButton(L("Mo Scan…"),false);
+        scan.Name="moScan";
+        scan.Click+=async delegate { await OpenScan(); };
+        utilities.Controls.Add(scan);
         var automation=HomeButton(L("Mo Automation…"),false);
         automation.Name="moAutomation";
         automation.Click+=async delegate { await OpenAutomation(); };

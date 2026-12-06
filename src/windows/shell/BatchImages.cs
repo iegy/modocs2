@@ -191,7 +191,7 @@ internal static class ImageConverter
 
     // Phone cameras store rotation in EXIF. The copy drops all metadata, so
     // the rotation is applied to the pixels first.
-    static int Orientation(string path)
+    internal static int Orientation(string path)
     {
         try {
             using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
@@ -204,7 +204,7 @@ internal static class ImageConverter
         } catch (Exception) { return 1; }
     }
 
-    static void Orient(Bitmap image, int orientation)
+    internal static void Orient(Bitmap image, int orientation)
     {
         switch (orientation) {
             case 2: image.RotateFlip(RotateFlipType.RotateNoneFlipX); break;

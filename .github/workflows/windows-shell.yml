@@ -125,11 +125,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # vcpkg keys every package by its exact build inputs, so any earlier cache
+      # is safe to start from; it is saved even when a later step fails.
       - name: Restore the OCR engine build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: ocr-vcpkg-${{ hashFiles('src/windows/shell/stage_ocr.ps1') }}
+          key: ocr-vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ocr-vcpkg-
       - name: Fetch accepted runtime for targeted shell checks
         if: needs.inputs.outputs.baseline == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -148,6 +151,12 @@ jobs:
             if (!$argsForBuild.VerifiedPortable) { throw 'Missing baseline archive' }
           }
           ./src/windows/shell/build.ps1 @argsForBuild
+      - name: Save the OCR engine build cache
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: ocr-vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Regress immediate template close on the staged app
         run: ./src/windows/shell/test/workspace/run.ps1 -App "$env:RUNNER_TEMP/r05/MoDocs" -Evidence "$env:RUNNER_TEMP/r05/gui/template-close" -TemplateOnly
       - name: Isolate native close, insertion, selection removal and undo

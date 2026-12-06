@@ -53,7 +53,7 @@ internal sealed partial class Shell
             case "SignedPdf": return L("Digitally signed PDF left unchanged.");
             case "UnreadablePdf": return L("The PDF could not be read.");
             case "PdfTooLarge": return L("PDFs larger than 200 MB are not processed in batches.");
-            case "NoTextInPdf": return L("No text found. Scanned pages are images, and MoDocs does not read text from images.");
+            case "NoTextInPdf": return L("No text found. Scanned pages are images: make them searchable first with Make scans searchable (OCR).");
             case "CopyingNotAllowed": return L("The PDF's author does not allow copying its text.");
             case "TooManyPages": return L("PDFs with more than 5,000 pages are not processed in batches.");
             case "TextTooLarge": return L("The text is too long for one file.");

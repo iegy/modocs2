@@ -194,5 +194,54 @@ class Recognition(unittest.TestCase):
         self.assertFalse((self.out / "x.pdf").exists())
 
 
+    @unittest.skipUnless(READY, "Tesseract and PDF libraries are not installed here")
+    def test_scan_pages_become_one_searchable_pdf(self):
+        from PIL import Image
+        import batch_worker
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            first, second = folder / "1.jpg", folder / "2.jpg"
+            Image.open(FIXTURES / "clean.png").convert("L").save(first, quality=90)
+            Image.open(FIXTURES / "clean.png").convert("RGB").rotate(90, expand=True).save(second, quality=90)
+            plain = folder / "plain.pdf"
+            result = ocr.scan_pdf([{"path": str(first), "dpi": 300}, {"path": str(second), "dpi": 150}], plain)
+            self.assertEqual(result["pages"], 2)
+            document = pdfium.PdfDocument(str(plain))
+            try:
+                with Image.open(first) as picture:
+                    width, height = picture.size
+                self.assertAlmostEqual(document[0].get_width(), width * 72 / 300, places=1)
+                self.assertAlmostEqual(document[0].get_height(), height * 72 / 300, places=1)
+                self.assertAlmostEqual(document[1].get_width(), height * 72 / 150, places=1)
+                self.assertEqual(page_text(plain).strip(), "", "no text layer without OCR")
+            finally:
+                document.close()
+            searchable = folder / "searchable.pdf"
+            result = ocr.scan_pdf([{"path": str(first), "dpi": 300}], searchable, "ara+eng")
+            self.assertEqual((result["pages"], result["recognized"]), (1, 1))
+            self.assertLess(error_rate(page_text(searchable)), 0.3)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["1.jpg", "2.jpg", "plain.pdf", "searchable.pdf"],
+                             "the intermediate image PDF is removed")
+            for pages, code in (([], "NoPages"), ([{"path": str(FIXTURES / "clean.png")}], "UnsupportedImage"),
+                                ([{"path": str(first), "dpi": 5000}], "BadResolution")):
+                with self.assertRaises(ocr.OcrError) as caught:
+                    ocr.scan_pdf(pages, folder / "bad.pdf")
+                self.assertEqual(str(caught.exception), code)
+            with self.assertRaises(ocr.OcrError) as caught:
+                ocr.scan_pdf([{"path": str(first)}], folder / "stopped.pdf", "eng", cancelled=lambda: True)
+            self.assertEqual(str(caught.exception), "Cancelled")
+            self.assertFalse((folder / "stopped.pdf").exists() or (folder / "stopped.pdf.pages.pdf").exists())
+
+            worker = batch_worker.Worker(folder)
+            worker.handle({"cmd": "scan_pdf", "pages": [{"path": str(first), "dpi": 300}],
+                           "target": str(folder / "worker.pdf"), "languages": "eng"})
+            for _ in range(600):
+                status = worker.handle({"cmd": "status"})
+                if status["state"] != "running":
+                    break
+                time.sleep(0.1)
+            self.assertEqual((status["job"], status["state"], status["pages"]), ("scan", "done", 1))
+            self.assertIn("Offline", page_text(folder / "worker.pdf"))
+
 if __name__ == "__main__":
     unittest.main()

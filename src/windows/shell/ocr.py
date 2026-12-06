@@ -297,3 +297,69 @@ def ocr_image(source, target, langs, cancelled=None):
                 font.close()
             document.close()
     return {"pages": 1, "recognized": 1, "kept": 0}
+
+
+SCAN_PAGES = 500
+SCAN_DPI = (50, 1200)
+
+
+def scan_pdf(pages, target, langs=None, progress=None, cancelled=None):
+    """Mo Scan: JPEG pages prepared by the shell (rotated, cropped, straightened,
+    enhanced) become one PDF, each page sized from its resolution, then get a
+    text layer when langs is given. Returns the page counts."""
+    import pypdfium2 as pdfium
+    if not pages:
+        raise OcrError("NoPages")
+    if len(pages) > SCAN_PAGES:
+        raise OcrError("TooManyPages")
+    if langs is not None:
+        languages(langs)
+    for page in pages:
+        if Path(page["path"]).suffix.casefold() not in (".jpg", ".jpeg"):
+            raise OcrError("UnsupportedImage")
+        if not SCAN_DPI[0] <= float(page.get("dpi", 300)) <= SCAN_DPI[1]:
+            raise OcrError("BadResolution")
+    target = Path(target)
+    images = target.with_name(target.name + ".pages.pdf") if langs is not None else target
+    document = pdfium.PdfDocument.new()
+    try:
+        for index, item in enumerate(pages):
+            if cancelled is not None and cancelled():
+                raise OcrError("Cancelled")
+            image = pdfium.PdfImage.new(document)
+            try:
+                image.load_jpeg(str(item["path"]), inline=False)
+            except pdfium.PdfiumError:
+                image.close()
+                raise OcrError("UnreadableImage") from None
+            width, height = image.get_px_size()
+            scale = 72.0 / float(item.get("dpi", 300))
+            image.set_matrix(pdfium.PdfMatrix(width * scale, 0, 0, height * scale, 0, 0))
+            page = document.new_page(width * scale, height * scale)
+            try:
+                page.insert_obj(image)
+                page.gen_content()
+            finally:
+                page.close()
+            if progress and langs is None:
+                progress(index + 1, len(pages))
+        with open(images, "xb") as writer:
+            document.save(writer)
+            writer.flush()
+            os.fsync(writer.fileno())
+    except BaseException:
+        document.close()
+        if images.exists():
+            images.unlink()
+        raise
+    document.close()
+    if langs is None:
+        return {"pages": len(pages), "recognized": 0, "kept": 0}
+    try:
+        return ocr_pdf(images, target, langs, progress=progress, cancelled=cancelled, force=True)
+    except BaseException:
+        if target.exists():
+            target.unlink()
+        raise
+    finally:
+        images.unlink()
