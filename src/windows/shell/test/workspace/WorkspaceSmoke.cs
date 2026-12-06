@@ -1691,6 +1691,7 @@ internal static class WorkspaceSmoke
         Require(view != null && view.EncodingKey == "utf-8" && view.Editor.RightToLeft == RightToLeft.Yes && view.Editor.WordWrap,
             "Arabic text opens as UTF-8, right to left, wrapped");
         Require(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n" && view.Editor.Lines.Length >= 3, "Text normalized for editing");
+        Require(!tab.Dirty && !view.Dirty, "Opening a file does not mark it edited");
         view.GoTo(3);
         Require(view.Editor.GetLineFromCharIndex(view.Editor.SelectionStart) == 2, "Go to line");
 

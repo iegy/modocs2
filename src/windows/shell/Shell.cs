@@ -507,7 +507,7 @@ internal sealed partial class Shell : Form
             tab.Busy = true; await tab.PdfView.Stop(); RemoveTab(tab); return true;
         }
         if (tab.TextView != null) {
-            if (tab.TextView.Dirty) {
+            if (tab.TextView.Dirty && !tab.ReadOnly) {
                 var choice = WorkspacePrompt("SaveCopyBeforeClosing",tab.Title,"Save the edited text before closing?",
                     tab.HasSaveTarget ? "Save" : "Save as…","Discard changes");
                 if (choice == DialogResult.Cancel) return false;

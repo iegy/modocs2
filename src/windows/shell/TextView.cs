@@ -83,7 +83,7 @@ internal sealed class TextView : Panel
     readonly List<KeyValuePair<Control, string>> labels = new List<KeyValuePair<Control, string>>();
     readonly Timer recolor = new Timer { Interval = 450 };
     ITextDocument tom;
-    bool rtl, loading, tomFailed;
+    bool rtl, loading, tomFailed, settling;
     int revision, savedRevision;
     string savedDigest;
     internal string Format { get; private set; }
@@ -107,9 +107,9 @@ internal sealed class TextView : Panel
         WorkspaceText.AddCommand(bar, "Go to line…").Click += delegate { GoToLine(); };
         bar.Items.Add(new ToolStripSeparator());
         wrap = new ToolStripButton { Name = "textWrap", Tag = "Wrap lines", CheckOnClick = true };
-        wrap.CheckedChanged += delegate { Editor.WordWrap = wrap.Checked; };
+        wrap.CheckedChanged += delegate { Settle(); Editor.WordWrap = wrap.Checked; };
         direction = new ToolStripButton { Name = "textDirection", Tag = "Right to left", CheckOnClick = true };
-        direction.CheckedChanged += delegate { Editor.RightToLeft = direction.Checked ? RightToLeft.Yes : RightToLeft.No; };
+        direction.CheckedChanged += delegate { Settle(); Editor.RightToLeft = direction.Checked ? RightToLeft.Yes : RightToLeft.No; };
         bar.Items.Add(wrap);
         bar.Items.Add(direction);
         WorkspaceText.AddCommand(bar, "Zoom out").Click += delegate { Editor.ZoomFactor = Math.Max(0.5f, Editor.ZoomFactor - 0.1f); };
@@ -128,7 +128,7 @@ internal sealed class TextView : Panel
         BuildFind();
 
         Editor.TextChanged += delegate {
-            if (loading) return;
+            if (loading || settling) return;
             revision++;
             tab.Dirty = Dirty;
             recolor.Stop(); recolor.Start();
@@ -142,8 +142,20 @@ internal sealed class TextView : Panel
         Controls.Add(findPanel);
         Controls.Add(bar);
         Editor.HandleCreated += delegate { ConnectTom(); };
+        Settle();
         Show(content, true);
         SetLanguage(arabic);
+    }
+
+    // Creating or recreating the RichEdit handle (adding it to a window, or
+    // changing wrap or direction) streams the text in again and raises
+    // TextChanged. Those events are not edits: ignore them until the work
+    // already queued on the UI thread has run.
+    void Settle() {
+        settling = true;
+        var context = System.Threading.SynchronizationContext.Current;
+        if (context == null) { settling = false; return; }
+        context.Post(delegate { settling = false; }, null);
     }
 
     void ConnectTom() {
@@ -282,6 +294,7 @@ internal sealed class TextView : Panel
             revision = savedRevision = 0;
             tab.Dirty = false;
         } finally { loading = false; }
+        Settle();
         if (!first) BuildMenus();
         ShowPosition();
     }
