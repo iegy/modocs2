@@ -107,6 +107,35 @@ class Archives(unittest.TestCase):
             ar.create(self.root / "x.zip", self.items, "zip", level=12)
         self.assertEqual(str(raised.exception), "BadLevel")
 
+    def test_failed_write_closes_and_removes_the_private_file(self):
+        # libarchive keeps its own file open after a failed write (on Windows
+        # that file can then not be removed), so MoDocs writes through a file
+        # it owns: a full disk surfaces as OSError and nothing is left behind.
+        real_open = open
+
+        class FullDisk(io.RawIOBase):
+            def __init__(self, path):
+                self.inner = real_open(path, "xb")
+
+            def writable(self):
+                return True
+
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+            def close(self):
+                self.inner.close()
+                super().close()
+
+        ar.open = lambda path, mode="r", *rest, **named: FullDisk(path) if mode == "xb" else real_open(path, mode, *rest, **named)
+        try:
+            with self.assertRaises(OSError) as raised:
+                ar.create(self.root / "full.zip", self.items, "zip")
+        finally:
+            del ar.open
+        self.assertEqual(raised.exception.errno, 28)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir() if p.is_file()), [])
+
     def test_standalone_gzip_is_one_logical_file(self):
         target = self.root / "ملخص.txt.gz"
         ar.create(target, [{"source": str(self.src / "تقارير" / "ملخص 2026.txt")}], "gz", level=6)

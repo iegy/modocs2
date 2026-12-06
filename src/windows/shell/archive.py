@@ -8,6 +8,7 @@ written. Extraction goes to a private folder beside the destination and is
 renamed into place only when it finished; a changed or new archive is written
 to a private file, read back and compared entry by entry, then swapped in, so
 the original stays as it was on any failure or cancel."""
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -369,11 +370,43 @@ def _options(kind, level, passphrase):
                 options.append("7zip:compression-level=%d" % level)
         elif filt == "gzip":
             options.append("gzip:compression-level=%d" % max(1, level))
+    if kind == "zip":
+        # Names in UTF-8 with the ZIP language flag. Without it libarchive uses
+        # the Windows ANSI code page and refuses Arabic names.
+        options.append("zip:hdrcharset=UTF-8")
     if passphrase:
         if kind != "zip":
             raise ArchiveError("EncryptionUnsupported")
         options.append("zip:encryption=aes256")
     return fmt, filt, ",".join(options)
+
+
+@contextlib.contextmanager
+def _writer(lib, work, fmt, filt, options, passphrase):
+    """An archive written through a file MoDocs opens and closes itself.
+    libarchive leaves its own file open after a failed write, which on
+    Windows keeps the private file locked so it cannot be removed."""
+    failure = []
+
+    def write(data):
+        try:
+            return out.write(data)
+        except OSError as error:
+            failure.append(error)
+            return -1
+
+    with open(work, "xb") as out:
+        try:
+            with lib.custom_writer(write, fmt, filt, block_size=1 << 20, options=options, passphrase=passphrase) as writer:
+                yield writer
+        except Exception:
+            if failure:
+                raise failure[0] from None
+            raise
+        if failure:
+            raise failure[0]
+        out.flush()
+        os.fsync(out.fileno())
 
 
 def _sources(items):
@@ -478,7 +511,7 @@ def create(target, items, kind, level=6, passphrase=None, replace=False, progres
     expected = {}
     try:
         try:
-            with lib.file_writer(str(work), fmt, filt, options=options, passphrase=passphrase or None) as writer:
+            with _writer(lib, work, fmt, filt, options, passphrase or None) as writer:
                 for name, source in found:
                     if source is None:
                         writer.add_file_from_memory(name, 0, b"", filetype=0o040000, permission=0o755,
@@ -490,7 +523,7 @@ def create(target, items, kind, level=6, passphrase=None, replace=False, progres
                     writer.add_file_from_memory(Path(source).name if kind == "gz" else name, info.st_size,
                                                 _file_chunks(source, digest, state), mtime=int(info.st_mtime))
                     expected[_gz_name(target) if kind == "gz" else name] = digest.hexdigest()
-        except ArchiveError:
+        except (ArchiveError, OSError):
             raise
         except Exception as error:
             raise _translate(error, passphrase)
@@ -551,7 +584,7 @@ def update(path, changes, level=6, passphrase=None, progress=None, cancelled=Non
     encrypt = passphrase if (listing["encrypted"] or kind == "zip") and passphrase else None
     try:
         try:
-            with lib.file_writer(str(work), fmt, filt, options=options, passphrase=encrypt) as writer:
+            with _writer(lib, work, fmt, filt, options, encrypt) as writer:
                 def copy(name, entry, encrypted):
                     if removed(name):
                         return
@@ -594,7 +627,7 @@ def update(path, changes, level=6, passphrase=None, progress=None, cancelled=Non
                     writer.add_file_from_memory(name, info.st_size, _file_chunks(source, digest, state),
                                                 mtime=int(info.st_mtime))
                     expected[name] = digest.hexdigest()
-        except ArchiveError:
+        except (ArchiveError, OSError):
             raise
         except Exception as error:
             raise _translate(error, passphrase)

@@ -59,10 +59,11 @@ and zlib 1.3.2 (Zlib), with the Arabic and English models from tessdata_best
 Sources: https://github.com/tesseract-ocr/tesseract, https://github.com/microsoft/vcpkg
 (ports at tag 2026.10.16) and https://github.com/tesseract-ocr/tessdata_best
 
-Mo Archive reads and writes archives locally with libarchive (BSD-2-Clause),
-built from source with vcpkg 2026.10.16 as one DLL with the static Windows
-runtime, its ZIP AES encryption through Windows CNG, and statically linked with
-bzip2 (bzip2-1.0.6), liblzma from XZ Utils (0BSD) and zlib 1.3.2 (Zlib). Python
+Mo Archive reads and writes archives locally with libarchive 3.8.9
+(BSD-2-Clause), built from source with vcpkg 2026.10.16 as one DLL with the
+static Windows runtime, its ZIP AES encryption through Windows CNG, and
+statically linked with bzip2 1.0.8 (bzip2-1.0.6), liblzma 5.8.4 from XZ Utils
+(0BSD) and zlib 1.3.2 (Zlib). Python
 reaches it through libarchive-c 5.3 (CC0-1.0). The license texts are under
 runtime/archive/licenses.
 Sources: https://github.com/libarchive/libarchive, https://github.com/microsoft/vcpkg
