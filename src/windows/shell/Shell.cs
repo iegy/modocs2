@@ -356,11 +356,14 @@ internal sealed partial class Shell : Form
                 if (tab.CancelOpen) throw new OperationCanceledException();
                 loading.Dispose();
                 tab.TextView = new TextView(content, ext, arabic, tab, this, RefreshUI);
-                tab.TextView.Editor.ReadOnly = tab.ReadOnly;
-                tab.TextView.Mark("before colors");
-                Colorize(tab.TextView);
-                tab.TextView.Mark("colored");
-                surface.Controls.Add(tab.TextView);
+                var opened = tab.TextView;
+                opened.Quiet(delegate {
+                    opened.Editor.ReadOnly = tab.ReadOnly;
+                    opened.Mark("before colors");
+                    Colorize(opened);
+                    opened.Mark("colored");
+                    surface.Controls.Add(opened);
+                });
                 tab.TextView.Mark("attached");
                 tab.Child = tab.TextView.Handle;
                 tab.Opening = false; tab.Busy = false;

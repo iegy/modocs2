@@ -95,6 +95,7 @@ internal sealed class TextView : Panel
     ITextDocument tom;
     TextContent pending;
     internal static readonly List<string> Trace = new List<string>();
+    internal static string TraceText() { lock (Trace) { return string.Join(" | ", Trace.ToArray()); } }
     internal void Mark(string stage) {
         string line = stage + ": len=" + Editor.TextLength + " handle=" + Editor.IsHandleCreated + " parent=" + (Editor.Parent != null) + " visible=" + Editor.Visible;
         lock (Trace) { if (Trace.Count < 200) Trace.Add(line); }
@@ -168,6 +169,14 @@ internal sealed class TextView : Panel
     // the shell calls this after each theme pass.
     internal void Recolor() { Colorize(true); }
 
+    // Theme colors and re-parenting make the RichEdit report a change although
+    // no character changed; those passes run quietly so the tab is not marked edited.
+    internal void Quiet(Action change) {
+        bool was = loading;
+        loading = true;
+        try { change(); } finally { loading = was; }
+    }
+
     // Called once the view is parented and visible. The text is loaded
     // before the RichEdit window exists; if that did not survive handle
     // creation or re-parenting, load it again now that the window is stable.
@@ -180,6 +189,10 @@ internal sealed class TextView : Panel
             Show(content, true);
             Mark("reloaded");
         }
+        // Everything that ran while the view was being attached is setup, not an edit.
+        revision = savedRevision = 0;
+        tab.Dirty = false;
+        Editor.Modified = false;
     }
 
     void ConnectTom() {

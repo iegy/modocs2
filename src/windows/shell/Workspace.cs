@@ -322,7 +322,7 @@ internal sealed partial class Shell
         RefreshGlyphs();
         foreach (var page in tabs.Pages) {
             if (page.ImageView != null) Colorize(page.ImageView);
-            if (page.TextView != null) { Colorize(page.TextView); page.TextView.Recolor(); }
+            if (page.TextView != null) { var themed = page.TextView; themed.Quiet(delegate { Colorize(themed); }); themed.Recolor(); }
             if (page.PdfView != null) Colorize(page.PdfView);
         }
         NewHome();

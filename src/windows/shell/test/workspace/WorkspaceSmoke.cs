@@ -1702,7 +1702,7 @@ internal static class WorkspaceSmoke
             "Arabic text opens as UTF-8, right to left, wrapped");
         Soft(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n" && view.Editor.Lines.Length >= 3,
             "Text normalized for editing: " + Esc(view.Editor.Text) + " lines=" + view.Editor.Lines.Length);
-        Soft(!tab.Dirty && !view.Dirty, "Opening a file does not mark it edited");
+        Soft(!tab.Dirty && !view.Dirty, "Opening a file does not mark it edited: tab=" + tab.Dirty + " view=" + view.Dirty + " revision=" + view.Revision + " modified=" + view.Editor.Modified + " trace=" + TextView.TraceText());
         view.GoTo(3);
         Soft(view.Editor.GetLineFromCharIndex(view.Editor.SelectionStart) == 2, "Go to line");
 
