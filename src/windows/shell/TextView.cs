@@ -83,6 +83,12 @@ internal sealed class TextView : Panel
     readonly List<KeyValuePair<Control, string>> labels = new List<KeyValuePair<Control, string>>();
     readonly Timer recolor = new Timer { Interval = 450 };
     ITextDocument tom;
+    TextContent pending;
+    internal static readonly List<string> Trace = new List<string>();
+    internal void Mark(string stage) {
+        string line = stage + ": len=" + Editor.TextLength + " handle=" + Editor.IsHandleCreated + " parent=" + (Editor.Parent != null) + " visible=" + Editor.Visible;
+        lock (Trace) { if (Trace.Count < 200) Trace.Add(line); }
+    }
     bool rtl, loading, tomFailed, settling;
     int revision, savedRevision;
     string savedDigest;
@@ -91,6 +97,7 @@ internal sealed class TextView : Panel
     internal string Newline { get; private set; }
     internal bool MixedNewlines { get; private set; }
     internal int Revision { get { return revision; } }
+    internal bool Settling { get { return settling; } }
     internal bool Dirty { get { return revision != savedRevision; } }
     internal string StatusText { get { return position.Text; } }
     internal bool LiveColors { get { return tom != null && !tomFailed; } }
@@ -141,9 +148,12 @@ internal sealed class TextView : Panel
         Controls.Add(Editor);
         Controls.Add(findPanel);
         Controls.Add(bar);
-        Editor.HandleCreated += delegate { ConnectTom(); };
+        Editor.HandleCreated += delegate { Mark("handle created"); ConnectTom(); };
+        Editor.HandleDestroyed += delegate { Mark("handle destroyed"); };
         Settle();
+        pending = content;
         Show(content, true);
+        Mark("constructed");
         SetLanguage(arabic);
     }
 
@@ -156,6 +166,20 @@ internal sealed class TextView : Panel
         var context = System.Threading.SynchronizationContext.Current;
         if (context == null) { settling = false; return; }
         context.Post(delegate { settling = false; }, null);
+    }
+
+    // Called once the view is parented and visible. The text is loaded
+    // before the RichEdit window exists; if that did not survive handle
+    // creation or re-parenting, load it again now that the window is stable.
+    internal void Ready() {
+        Mark("ready");
+        var content = pending;
+        pending = null;
+        if (content != null && Editor.TextLength == 0 && content.Text.Length > 0) {
+            Mark("reloading");
+            Show(content, true);
+            Mark("reloaded");
+        }
     }
 
     void ConnectTom() {

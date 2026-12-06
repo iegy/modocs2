@@ -357,12 +357,16 @@ internal sealed partial class Shell : Form
                 loading.Dispose();
                 tab.TextView = new TextView(content, ext, arabic, tab, this, RefreshUI);
                 tab.TextView.Editor.ReadOnly = tab.ReadOnly;
+                tab.TextView.Mark("before colors");
                 Colorize(tab.TextView);
+                tab.TextView.Mark("colored");
                 surface.Controls.Add(tab.TextView);
+                tab.TextView.Mark("attached");
                 tab.Child = tab.TextView.Handle;
                 tab.Opening = false; tab.Busy = false;
                 if (path != null) Remember(path);
                 RefreshUI();
+                tab.TextView.Ready();
                 tab.TextView.Editor.Focus();
                 return true;
             }

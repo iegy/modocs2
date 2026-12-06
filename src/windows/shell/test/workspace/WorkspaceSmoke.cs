@@ -1709,7 +1709,7 @@ internal static class WorkspaceSmoke
         // Undo returns typing only: recoloring stays out of the history.
         view.Editor.Select(view.Editor.TextLength, 0);
         view.Editor.SelectedText = "إضافة";
-        Soft(tab.Dirty, "Typing marks the tab edited");
+        Soft(tab.Dirty, "Typing marks the tab edited: revision=" + view.Revision + " settling=" + view.Settling + " len=" + view.Editor.TextLength);
         await Task.Delay(900);
         view.Editor.Undo();
         Soft(view.Editor.Text == "السطر الأول\nالسطر الثاني\nthird line\n", "One undo removes the typed text: " + Esc(view.Editor.Text));
@@ -1785,6 +1785,7 @@ internal static class WorkspaceSmoke
         string binary = Path.Combine(work, "binary.txt");
         File.WriteAllBytes(binary, new byte[] { 0x4D, 0x5A, 0x00, 0x00, 0x03, 0x00, 0xFF, 0xFF, 0x00, 0x00 });
         Soft(!await shell.OpenDocument(binary) && shell.LastError == "BinaryText", "Binary data refused");
+        if (softFailures.Count > 0) lock (TextView.Trace) foreach (string line in TextView.Trace) Console.WriteLine("TRACE " + line);
         if (softFailures.Count > 0) throw new InvalidOperationException("Mo Text: " + String.Join(" | ", softFailures));
         Console.WriteLine("PASS Mo Text encodings, editing, colors, find, structure, recovery and saving");
     }
